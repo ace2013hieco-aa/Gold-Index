@@ -1,0 +1,801 @@
+{
+  "schema_version": "gsi.evidence/0.1",
+  "generated_at": "2026-12-24T07:08:12.368586Z",
+  "mode": "SIMULATED",
+  "simulated": true,
+  "exploratory_only": true,
+  "policy": {
+    "horizons_minutes": [
+      15,
+      30,
+      60
+    ],
+    "resolution_tolerance_seconds": 90.0,
+    "forward_price_asset": "gold_usd",
+    "forward_return": "simple",
+    "score_used": "smoothed_gsi",
+    "prediction_rule": "smoothed_gsi > 50 bullish, < 50 bearish, = 50 neutral and excluded from directional agreement",
+    "resolution_policy": "first stored future gold observation at or after target, within tolerance; otherwise leave unresolved"
+  },
+  "warnings": [
+    "SIMULATED DATA — synthetic cycles generated for software demonstration. These statistics are not evidence about real gold markets.",
+    "Exploratory only: 30-second observations overlap across horizons and are serially dependent, not independent trials.",
+    "Forward outcomes are simple gold returns resolved only from stored future ticks at or after the target time, within a 90-second tolerance; gaps remain unresolved.",
+    "This is a short, single-session Step 0A sample. N is small, no significance tests are claimed, and nothing here validates predictive skill.",
+    "Daily Treasury and Frankfurter context are excluded from the live composite and from these outcome statistics."
+  ],
+  "models": {
+    "gsi-free-composite@0.1.0": {
+      "config_id": "gsi-free-composite@0.1.0",
+      "model_id": "gsi-free-composite",
+      "display_name": "Free-Data Composite GSI",
+      "short_name": "Composite",
+      "horizons": {
+        "15": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 30,
+          "resolved_n": 420,
+          "directional_n": 420,
+          "directional_hits": 211,
+          "directional_misses": 209,
+          "directional_agreement": 0.50238095,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0003939596,
+          "spearman": -0.17605024,
+          "spearman_n": 420,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 58,
+              "mean_forward_return": 0.0005545416,
+              "positive_rate": 0.72413793
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 182,
+              "mean_forward_return": -0.000583944,
+              "positive_rate": 0.27472527
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 114,
+              "mean_forward_return": -0.0005496263,
+              "positive_rate": 0.28947368
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 66,
+              "mean_forward_return": -0.0004347157,
+              "positive_rate": 0.45454545
+            }
+          ]
+        },
+        "30": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 60,
+          "resolved_n": 390,
+          "directional_n": 390,
+          "directional_hits": 195,
+          "directional_misses": 195,
+          "directional_agreement": 0.5,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0005790634,
+          "spearman": -0.22854173,
+          "spearman_n": 390,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 51,
+              "mean_forward_return": 0.0017671761,
+              "positive_rate": 0.74509804
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 166,
+              "mean_forward_return": -0.0010451261,
+              "positive_rate": 0.24698795
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 107,
+              "mean_forward_return": -0.0004988223,
+              "positive_rate": 0.41121495
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 66,
+              "mean_forward_return": -0.0013499363,
+              "positive_rate": 0.1969697
+            }
+          ]
+        },
+        "60": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 120,
+          "resolved_n": 330,
+          "directional_n": 330,
+          "directional_hits": 130,
+          "directional_misses": 200,
+          "directional_agreement": 0.39393939,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0006412941,
+          "spearman": -0.39182312,
+          "spearman_n": 330,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 48,
+              "mean_forward_return": 0.0006318165,
+              "positive_rate": 0.79166667
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 156,
+              "mean_forward_return": -0.0006547816,
+              "positive_rate": 0.46794872
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 95,
+              "mean_forward_return": -0.0010748361,
+              "positive_rate": 0.35789474
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 31,
+              "mean_forward_return": -0.0012160926,
+              "positive_rate": 0.09677419
+            }
+          ]
+        }
+      }
+    },
+    "gsi-momentum-baseline@0.1.0": {
+      "config_id": "gsi-momentum-baseline@0.1.0",
+      "model_id": "gsi-momentum-baseline",
+      "display_name": "Gold Momentum Baseline",
+      "short_name": "Baseline",
+      "horizons": {
+        "15": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 30,
+          "resolved_n": 420,
+          "directional_n": 420,
+          "directional_hits": 226,
+          "directional_misses": 194,
+          "directional_agreement": 0.53809524,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0003939596,
+          "spearman": -0.14055765,
+          "spearman_n": 420,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 67,
+              "mean_forward_return": 0.0004250837,
+              "positive_rate": 0.65671642
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 182,
+              "mean_forward_return": -0.0006854265,
+              "positive_rate": 0.24725275
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 94,
+              "mean_forward_return": -0.000468613,
+              "positive_rate": 0.30851064
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 77,
+              "mean_forward_return": -0.0003265766,
+              "positive_rate": 0.48051948
+            }
+          ]
+        },
+        "30": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 60,
+          "resolved_n": 390,
+          "directional_n": 390,
+          "directional_hits": 212,
+          "directional_misses": 178,
+          "directional_agreement": 0.54358974,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0005790634,
+          "spearman": -0.19036882,
+          "spearman_n": 390,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 60,
+              "mean_forward_return": 0.0013931398,
+              "positive_rate": 0.68333333
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 166,
+              "mean_forward_return": -0.0011602581,
+              "positive_rate": 0.20481928
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 88,
+              "mean_forward_return": -0.0003659403,
+              "positive_rate": 0.45454545
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 76,
+              "mean_forward_return": -0.0011133885,
+              "positive_rate": 0.27631579
+            }
+          ]
+        },
+        "60": {
+          "scored_n": 450,
+          "pending_n": 0,
+          "unresolved_n": 120,
+          "resolved_n": 330,
+          "directional_n": 330,
+          "directional_hits": 147,
+          "directional_misses": 183,
+          "directional_agreement": 0.44545455,
+          "neutral_predictions_n": 0,
+          "flat_outcomes_n": 0,
+          "mean_forward_return": -0.0006412941,
+          "spearman": -0.29014291,
+          "spearman_n": 330,
+          "spearman_reason": null,
+          "buckets": [
+            {
+              "label": "<45",
+              "min_inclusive": null,
+              "max_exclusive": 45.0,
+              "n": 56,
+              "mean_forward_return": 0.0003984663,
+              "positive_rate": 0.69642857
+            },
+            {
+              "label": "45–<50",
+              "min_inclusive": 45.0,
+              "max_exclusive": 50.0,
+              "n": 159,
+              "mean_forward_return": -0.0006839976,
+              "positive_rate": 0.43396226
+            },
+            {
+              "label": "50–<55",
+              "min_inclusive": 50.0,
+              "max_exclusive": 55.0,
+              "n": 74,
+              "mean_forward_return": -0.0011458768,
+              "positive_rate": 0.44594595
+            },
+            {
+              "label": "≥55",
+              "min_inclusive": 55.0,
+              "max_exclusive": null,
+              "n": 41,
+              "mean_forward_return": -0.0009851377,
+              "positive_rate": 0.17073171
+            }
+          ]
+        }
+      }
+    }
+  },
+  "ablation": {
+    "offline_research_only": true,
+    "live_weights_renormalized": false,
+    "description": "Offline leave-one-factor-out renormalization of the remaining fixed weights, computed from stored factor signals for research comparison only. The live model never renormalizes weights when data are missing.",
+    "models": {
+      "gsi-free-composite@0.1.0": {
+        "gold_momentum": {
+          "15": {
+            "omitted_factor": "gold_momentum",
+            "remaining_weight_sum": 0.4,
+            "resolved_n": 420,
+            "directional_n": 420,
+            "directional_hits": 211,
+            "directional_misses": 209,
+            "directional_agreement": 0.50238095,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0003939596,
+            "spearman": -0.02354727,
+            "spearman_n": 420,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 122,
+                "mean_forward_return": -0.0002553998,
+                "positive_rate": 0.45901639
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 108,
+                "mean_forward_return": -0.0005983517,
+                "positive_rate": 0.28703704
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 97,
+                "mean_forward_return": -0.0005381548,
+                "positive_rate": 0.27835052
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 93,
+                "mean_forward_return": -0.0001879705,
+                "positive_rate": 0.44086022
+              }
+            ]
+          },
+          "30": {
+            "omitted_factor": "gold_momentum",
+            "remaining_weight_sum": 0.4,
+            "resolved_n": 390,
+            "directional_n": 390,
+            "directional_hits": 188,
+            "directional_misses": 202,
+            "directional_agreement": 0.48205128,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0005790634,
+            "spearman": -0.16812946,
+            "spearman_n": 390,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 99,
+                "mean_forward_return": 0.000335579,
+                "positive_rate": 0.45454545
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 101,
+                "mean_forward_return": -0.0009416193,
+                "positive_rate": 0.28712871
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 97,
+                "mean_forward_return": -0.0006667388,
+                "positive_rate": 0.32989691
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 93,
+                "mean_forward_return": -0.001067525,
+                "positive_rate": 0.32258065
+              }
+            ]
+          },
+          "60": {
+            "omitted_factor": "gold_momentum",
+            "remaining_weight_sum": 0.4,
+            "resolved_n": 330,
+            "directional_n": 330,
+            "directional_hits": 112,
+            "directional_misses": 218,
+            "directional_agreement": 0.33939394,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0006412941,
+            "spearman": -0.29210035,
+            "spearman_n": 330,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 99,
+                "mean_forward_return": 0.0002390089,
+                "positive_rate": 0.61616162
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 93,
+                "mean_forward_return": -0.0009580621,
+                "positive_rate": 0.56989247
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 77,
+                "mean_forward_return": -0.0011290697,
+                "positive_rate": 0.28571429
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 61,
+                "mean_forward_return": -0.0009713242,
+                "positive_rate": 0.19672131
+              }
+            ]
+          }
+        },
+        "synthetic_usd": {
+          "15": {
+            "omitted_factor": "synthetic_usd",
+            "remaining_weight_sum": 0.75,
+            "resolved_n": 420,
+            "directional_n": 420,
+            "directional_hits": 225,
+            "directional_misses": 195,
+            "directional_agreement": 0.53571429,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0003939596,
+            "spearman": 0.04074173,
+            "spearman_n": 420,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 136,
+                "mean_forward_return": -0.0004512265,
+                "positive_rate": 0.41911765
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 92,
+                "mean_forward_return": -0.0006523491,
+                "positive_rate": 0.23913043
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 81,
+                "mean_forward_return": -0.0005155831,
+                "positive_rate": 0.25925926
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 111,
+                "mean_forward_return": -2.08817e-05,
+                "positive_rate": 0.4954955
+              }
+            ]
+          },
+          "30": {
+            "omitted_factor": "synthetic_usd",
+            "remaining_weight_sum": 0.75,
+            "resolved_n": 390,
+            "directional_n": 390,
+            "directional_hits": 200,
+            "directional_misses": 190,
+            "directional_agreement": 0.51282051,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0005790634,
+            "spearman": -0.094422,
+            "spearman_n": 390,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 116,
+                "mean_forward_return": -0.0001595402,
+                "positive_rate": 0.38793103
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 84,
+                "mean_forward_return": -0.0008825684,
+                "positive_rate": 0.27380952
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 79,
+                "mean_forward_return": -0.000876091,
+                "positive_rate": 0.20253165
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 111,
+                "mean_forward_return": -0.0005764066,
+                "positive_rate": 0.46846847
+              }
+            ]
+          },
+          "60": {
+            "omitted_factor": "synthetic_usd",
+            "remaining_weight_sum": 0.75,
+            "resolved_n": 330,
+            "directional_n": 330,
+            "directional_hits": 158,
+            "directional_misses": 172,
+            "directional_agreement": 0.47878788,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0006412941,
+            "spearman": -0.07072158,
+            "spearman_n": 330,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 113,
+                "mean_forward_return": -0.000556143,
+                "positive_rate": 0.51327434
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 79,
+                "mean_forward_return": -0.0008571554,
+                "positive_rate": 0.41772152
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 68,
+                "mean_forward_return": -0.0005312907,
+                "positive_rate": 0.42647059
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 70,
+                "mean_forward_return": -0.0006419976,
+                "positive_rate": 0.4
+              }
+            ]
+          }
+        },
+        "silver_confirmation": {
+          "15": {
+            "omitted_factor": "silver_confirmation",
+            "remaining_weight_sum": 0.85,
+            "resolved_n": 420,
+            "directional_n": 420,
+            "directional_hits": 204,
+            "directional_misses": 216,
+            "directional_agreement": 0.48571429,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0003939596,
+            "spearman": -0.11129331,
+            "spearman_n": 420,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 141,
+                "mean_forward_return": -0.0001374938,
+                "positive_rate": 0.4822695
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 78,
+                "mean_forward_return": -0.0007968393,
+                "positive_rate": 0.21794872
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 81,
+                "mean_forward_return": -0.0005838995,
+                "positive_rate": 0.25925926
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 120,
+                "mean_forward_return": -0.0003052256,
+                "positive_rate": 0.40833333
+              }
+            ]
+          },
+          "30": {
+            "omitted_factor": "silver_confirmation",
+            "remaining_weight_sum": 0.85,
+            "resolved_n": 390,
+            "directional_n": 390,
+            "directional_hits": 192,
+            "directional_misses": 198,
+            "directional_agreement": 0.49230769,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0005790634,
+            "spearman": -0.18523755,
+            "spearman_n": 390,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 119,
+                "mean_forward_return": 0.0002032854,
+                "positive_rate": 0.44537815
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 71,
+                "mean_forward_return": -0.0010455341,
+                "positive_rate": 0.1971831
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 80,
+                "mean_forward_return": -0.0008809319,
+                "positive_rate": 0.275
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 120,
+                "mean_forward_return": -0.0008776518,
+                "positive_rate": 0.39166667
+              }
+            ]
+          },
+          "60": {
+            "omitted_factor": "silver_confirmation",
+            "remaining_weight_sum": 0.85,
+            "resolved_n": 330,
+            "directional_n": 330,
+            "directional_hits": 126,
+            "directional_misses": 204,
+            "directional_agreement": 0.38181818,
+            "neutral_predictions_n": 0,
+            "flat_outcomes_n": 0,
+            "mean_forward_return": -0.0006412941,
+            "spearman": -0.269159,
+            "spearman_n": 330,
+            "spearman_reason": null,
+            "buckets": [
+              {
+                "label": "<45",
+                "min_inclusive": null,
+                "max_exclusive": 45.0,
+                "n": 119,
+                "mean_forward_return": -4.73947e-05,
+                "positive_rate": 0.60504202
+              },
+              {
+                "label": "45–<50",
+                "min_inclusive": 45.0,
+                "max_exclusive": 50.0,
+                "n": 63,
+                "mean_forward_return": -0.0008048189,
+                "positive_rate": 0.47619048
+              },
+              {
+                "label": "50–<55",
+                "min_inclusive": 50.0,
+                "max_exclusive": 55.0,
+                "n": 62,
+                "mean_forward_return": -0.0012521763,
+                "positive_rate": 0.32258065
+              },
+              {
+                "label": "≥55",
+                "min_inclusive": 55.0,
+                "max_exclusive": null,
+                "n": 86,
+                "mean_forward_return": -0.0009028901,
+                "positive_rate": 0.30232558
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

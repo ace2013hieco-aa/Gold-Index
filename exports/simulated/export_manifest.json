@@ -1,0 +1,46 @@
+{
+  "schema_version": "gsi.export-manifest/0.1",
+  "generated_at": "2026-12-24T07:08:12.368586Z",
+  "mode": "SIMULATED",
+  "simulated": true,
+  "out_dir": "C:\\Users\\Administrator\\Documents\\Default Project\\gsi-step0a\\exports\\simulated",
+  "row_count": 1200,
+  "files": [
+    {
+      "file": "gsi_history.csv",
+      "bytes": 570375,
+      "sha256": "c4f8b9876cc888b76808bb79e986890cff4cb7bd66bd6b7275e380d388078bf9"
+    },
+    {
+      "file": "gsi_history.json",
+      "bytes": 2618258,
+      "sha256": "a74e2320c26dc119ac8d015b33c07ed0a1c740c42963b705d1655a562c88d9e3"
+    },
+    {
+      "file": "gsi_latest_dashboard.json",
+      "bytes": 407194,
+      "sha256": "5a7dcf376e1aeba0c7b087c5e1bec6dba0143e06776e7d4ab345840f9cf58df4"
+    },
+    {
+      "file": "gsi_latest_snapshots.json",
+      "bytes": 42325,
+      "sha256": "003eb395d976e7bd48634e78451528edf48ea30582f40aa32eadc5a246a08163"
+    },
+    {
+      "file": "evidence.json",
+      "bytes": 26555,
+      "sha256": "994dd094bb8a282085ff5c97c94d9db10a92ff32f5af7e56b790c2f1e1e44137"
+    },
+    {
+      "file": "evidence_summary.md",
+      "bytes": 4366,
+      "sha256": "26725bb63fd4e0ad183466464482a2e631ff9da8eabb5b69b0cd092abdbfb9ee"
+    },
+    {
+      "file": "context_snapshot.json",
+      "bytes": 15490,
+      "sha256": "476c7467a94a9916f45e6448e3f487fe7fb900c3ab3fb33b91208a9073b69a6d"
+    }
+  ],
+  "warning": "SIMULATED DATA — synthetic demonstration only."
+}

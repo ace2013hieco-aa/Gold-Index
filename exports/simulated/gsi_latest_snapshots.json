@@ -1,0 +1,1158 @@
+{
+  "schema_version": "gsi.latest-snapshots/0.1",
+  "generated_at": "2026-12-24T07:08:12.368586Z",
+  "mode": "SIMULATED",
+  "simulated": true,
+  "headline_status": {
+    "display_status": "SIMULATED",
+    "data_provenance": "SIMULATED",
+    "current": true,
+    "explanation": "Simulated mode: synthetic fixture for software demonstration only; not real market data."
+  },
+  "snapshots": {
+    "gsi-free-composite@0.1.0": {
+      "schema_version": "gsi.snapshot/0.1",
+      "cycle_id": 600,
+      "as_of": "2026-12-23T20:59:30.000000Z",
+      "config_id": "gsi-free-composite@0.1.0",
+      "model_id": "gsi-free-composite",
+      "model_version": "0.1.0",
+      "display_name": "Free-Data Composite GSI",
+      "config_sha256": "6fc57020865bdaf464464d8a1af576ed76595672945dac12f9f1174882e1c61d",
+      "model_status": "PROVISIONAL_RESEARCH_NOT_V1",
+      "provisional": true,
+      "suppressed": false,
+      "evaluated": true,
+      "raw_gsi": 66.55441986,
+      "smoothed_gsi": 55.33297555,
+      "raw_direction": "BULLISH",
+      "smoothed_direction": "BULLISH",
+      "session": {
+        "name": "new_york",
+        "label": "New York",
+        "low_liquidity": false,
+        "new_york_local": "2026-12-23 15:59:30",
+        "utc_offset_label": "UTC-5 (EST)",
+        "dst": false,
+        "note": "Coarse time-of-day bucket; not an exchange calendar and not holiday-aware."
+      },
+      "factors": [
+        {
+          "id": "gold_momentum",
+          "label": "Gold price momentum",
+          "weight": 0.6,
+          "weight_percent": 60.0,
+          "direction": 1,
+          "direction_note": "Positive gold returns are bullish for the gold-sentiment reading.",
+          "weight_share_of_active": 0.6,
+          "asset": "gold_usd",
+          "asset_label": "Gold (XAU/USD)",
+          "asset_note": null,
+          "status": "OK",
+          "unsigned_weighted_signal": 0.300905616,
+          "F": 0.300905616,
+          "factor_reading": 65.0452808,
+          "weighted_contribution_points": 9.02716848,
+          "missing_reasons": [],
+          "subfeatures": [
+            {
+              "status": "OK",
+              "raw_return": 0.0012100091,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3592.589078,
+                  "source_ts_utc": "2026-12-23T20:59:26.285069Z",
+                  "source_age_seconds": 3.714931,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3588.247266,
+                  "source_ts_utc": "2026-12-23T20:54:25.611175Z",
+                  "source_age_seconds": 4.388825,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": 0.0002630511,
+              "mad": 0.0011959576,
+              "robust_scale_1_4826": 0.0017731268,
+              "scale_denominator": 0.0017731268,
+              "scale_floor": 0.0002,
+              "zero_mad_fallback_used": false,
+              "z": 0.5340610699,
+              "z_over_clip": 0.1780203566,
+              "f": 0.1780203566,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_0_5m",
+              "label": "Gold 0–5m return",
+              "short_label": "0–5m",
+              "interval_label": "0–5m",
+              "interval_minutes_ago": [
+                0.0,
+                5.0
+              ],
+              "internal_weight": 0.4,
+              "sanity_max_abs_return": 0.03,
+              "asset": "gold_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0010509072,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3588.247266,
+                  "source_ts_utc": "2026-12-23T20:54:25.611175Z",
+                  "source_age_seconds": 4.388825,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3584.48031,
+                  "source_ts_utc": "2026-12-23T20:44:25.942092Z",
+                  "source_age_seconds": 4.057908,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": -0.001562515,
+              "mad": 0.0004079807,
+              "robust_scale_1_4826": 0.0006048722,
+              "scale_denominator": 0.0006048722,
+              "scale_floor": 0.0003,
+              "zero_mad_fallback_used": false,
+              "z": 4.3206189304,
+              "z_over_clip": 1.4402063101,
+              "f": 1.0,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_5_15m",
+              "label": "Gold 5–15m return",
+              "short_label": "5–15m",
+              "interval_label": "5–15m",
+              "interval_minutes_ago": [
+                5.0,
+                15.0
+              ],
+              "internal_weight": 0.35,
+              "sanity_max_abs_return": 0.04,
+              "asset": "gold_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0004857852,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3584.48031,
+                  "source_ts_utc": "2026-12-23T20:44:25.942092Z",
+                  "source_age_seconds": 4.057908,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T19:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T19:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3582.739868,
+                  "source_ts_utc": "2026-12-23T19:59:24.271903Z",
+                  "source_age_seconds": 5.728097,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": 0.0019529757,
+              "mad": 0.0006854985,
+              "robust_scale_1_4826": 0.0010163201,
+              "scale_denominator": 0.0010163201,
+              "scale_floor": 0.0005,
+              "zero_mad_fallback_used": false,
+              "z": -1.4436303198,
+              "z_over_clip": -0.4812101066,
+              "f": -0.4812101066,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_15_60m",
+              "label": "Gold 15–60m return",
+              "short_label": "15–60m",
+              "interval_label": "15–60m",
+              "interval_minutes_ago": [
+                15.0,
+                60.0
+              ],
+              "internal_weight": 0.25,
+              "sanity_max_abs_return": 0.06,
+              "asset": "gold_usd"
+            }
+          ]
+        },
+        {
+          "id": "synthetic_usd",
+          "label": "Synthetic USD basket (inverse)",
+          "weight": 0.25,
+          "weight_percent": 25.0,
+          "direction": -1,
+          "direction_note": "USD strength is treated as bearish for gold, so the weighted USD-basket signal enters with a negative sign. This is a synthetic six-currency basket, not the official ICE DXY.",
+          "weight_share_of_active": 0.25,
+          "asset": "synthetic_usd_index",
+          "asset_label": "Synthetic USD basket",
+          "asset_note": "Synthetic USD basket — not official ICE DXY.",
+          "status": "OK",
+          "unsigned_weighted_signal": -0.4844846024,
+          "F": 0.4844846024,
+          "factor_reading": 74.22423012,
+          "weighted_contribution_points": 6.05605753,
+          "missing_reasons": [],
+          "subfeatures": [
+            {
+              "status": "OK",
+              "raw_return": -0.0021277408,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 105.92248159105738,
+                  "source_ts_utc": "2026-12-23T20:59:24.059653Z",
+                  "source_age_seconds": 5.940347,
+                  "skew_seconds": 2.321963
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 106.14833773565131,
+                  "source_ts_utc": "2026-12-23T20:54:25.505767Z",
+                  "source_age_seconds": 4.494233,
+                  "skew_seconds": 1.264989
+                }
+              ],
+              "median": -0.0007042205,
+              "mad": 0.0004481176,
+              "robust_scale_1_4826": 0.0006643792,
+              "scale_denominator": 0.0006643792,
+              "scale_floor": 0.0001,
+              "zero_mad_fallback_used": false,
+              "z": -2.1426321826,
+              "z_over_clip": -0.7142107275,
+              "f": -0.7142107275,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "usd_ret_0_5m",
+              "label": "Synthetic USD 0–5m return",
+              "short_label": "0–5m",
+              "interval_label": "0–5m",
+              "interval_minutes_ago": [
+                0.0,
+                5.0
+              ],
+              "internal_weight": 0.4,
+              "sanity_max_abs_return": 0.02,
+              "asset": "synthetic_usd_index"
+            },
+            {
+              "status": "OK",
+              "raw_return": -0.0019715127,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 106.14833773565131,
+                  "source_ts_utc": "2026-12-23T20:54:25.505767Z",
+                  "source_age_seconds": 4.494233,
+                  "skew_seconds": 1.264989
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 106.3580239332427,
+                  "source_ts_utc": "2026-12-23T20:44:24.832607Z",
+                  "source_age_seconds": 5.167393,
+                  "skew_seconds": 1.933015
+                }
+              ],
+              "median": 0.0019045845,
+              "mad": 0.000997958,
+              "robust_scale_1_4826": 0.0014795725,
+              "scale_denominator": 0.0014795725,
+              "scale_floor": 0.00015,
+              "zero_mad_fallback_used": false,
+              "z": -2.6197412298,
+              "z_over_clip": -0.8732470766,
+              "f": -0.8732470766,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "usd_ret_5_15m",
+              "label": "Synthetic USD 5–15m return",
+              "short_label": "5–15m",
+              "interval_label": "5–15m",
+              "interval_minutes_ago": [
+                5.0,
+                15.0
+              ],
+              "internal_weight": 0.35,
+              "sanity_max_abs_return": 0.03,
+              "asset": "synthetic_usd_index"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0032312643,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 106.3580239332427,
+                  "source_ts_utc": "2026-12-23T20:44:24.832607Z",
+                  "source_age_seconds": 5.167393,
+                  "skew_seconds": 1.933015
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T19:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T19:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 106.01545996105517,
+                  "source_ts_utc": "2026-12-23T19:59:24.299841Z",
+                  "source_age_seconds": 5.700159,
+                  "skew_seconds": 2.063002
+                }
+              ],
+              "median": 0.0014500848,
+              "mad": 0.0009370962,
+              "robust_scale_1_4826": 0.0013893388,
+              "scale_denominator": 0.0013893388,
+              "scale_floor": 0.00025,
+              "zero_mad_fallback_used": false,
+              "z": 1.2820339854,
+              "z_over_clip": 0.4273446618,
+              "f": 0.4273446618,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "usd_ret_15_60m",
+              "label": "Synthetic USD 15–60m return",
+              "short_label": "15–60m",
+              "interval_label": "15–60m",
+              "interval_minutes_ago": [
+                15.0,
+                60.0
+              ],
+              "internal_weight": 0.25,
+              "sanity_max_abs_return": 0.04,
+              "asset": "synthetic_usd_index"
+            }
+          ]
+        },
+        {
+          "id": "silver_confirmation",
+          "label": "Silver confirmation",
+          "weight": 0.15,
+          "weight_percent": 15.0,
+          "direction": 1,
+          "direction_note": "Positive silver returns confirm a precious-metals bid and are treated as bullish for gold sentiment.",
+          "weight_share_of_active": 0.15,
+          "asset": "silver_usd",
+          "asset_label": "Silver (XAG/USD)",
+          "asset_note": null,
+          "status": "OK",
+          "unsigned_weighted_signal": 0.1961591798,
+          "F": 0.1961591798,
+          "factor_reading": 59.80795899,
+          "weighted_contribution_points": 1.47119385,
+          "missing_reasons": [],
+          "subfeatures": [
+            {
+              "status": "OK",
+              "raw_return": 0.00028542,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.967684,
+                  "source_ts_utc": "2026-12-23T20:59:24.789921Z",
+                  "source_age_seconds": 5.210079,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.955709,
+                  "source_ts_utc": "2026-12-23T20:54:25.414768Z",
+                  "source_age_seconds": 4.585232,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": -0.0001664291,
+              "mad": 0.000750574,
+              "robust_scale_1_4826": 0.001112801,
+              "scale_denominator": 0.001112801,
+              "scale_floor": 0.0004,
+              "zero_mad_fallback_used": false,
+              "z": 0.4060466507,
+              "z_over_clip": 0.1353488836,
+              "f": 0.1353488836,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "silver_ret_0_5m",
+              "label": "Silver 0–5m return",
+              "short_label": "0–5m",
+              "interval_label": "0–5m",
+              "interval_minutes_ago": [
+                0.0,
+                5.0
+              ],
+              "internal_weight": 0.35,
+              "sanity_max_abs_return": 0.05,
+              "asset": "silver_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": -9.82368e-05,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.955709,
+                  "source_ts_utc": "2026-12-23T20:54:25.414768Z",
+                  "source_age_seconds": 4.585232,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.959831,
+                  "source_ts_utc": "2026-12-23T20:44:24.782850Z",
+                  "source_age_seconds": 5.21715,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": -0.0008956418,
+              "mad": 0.0004654966,
+              "robust_scale_1_4826": 0.0006901452,
+              "scale_denominator": 0.0006901452,
+              "scale_floor": 0.0005,
+              "zero_mad_fallback_used": false,
+              "z": 1.1554162321,
+              "z_over_clip": 0.385138744,
+              "f": 0.385138744,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "silver_ret_5_15m",
+              "label": "Silver 5–15m return",
+              "short_label": "5–15m",
+              "interval_label": "5–15m",
+              "interval_minutes_ago": [
+                5.0,
+                15.0
+              ],
+              "internal_weight": 0.35,
+              "sanity_max_abs_return": 0.07,
+              "asset": "silver_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0026794302,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.959831,
+                  "source_ts_utc": "2026-12-23T20:44:24.782850Z",
+                  "source_age_seconds": 5.21715,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T19:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T19:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 41.847703,
+                  "source_ts_utc": "2026-12-23T19:59:25.520587Z",
+                  "source_age_seconds": 4.479413,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": 0.0025675221,
+              "mad": 0.000307485,
+              "robust_scale_1_4826": 0.0004558773,
+              "scale_denominator": 0.0008,
+              "scale_floor": 0.0008,
+              "zero_mad_fallback_used": true,
+              "z": 0.1398851016,
+              "z_over_clip": 0.0466283672,
+              "f": 0.0466283672,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "silver_ret_15_60m",
+              "label": "Silver 15–60m return",
+              "short_label": "15–60m",
+              "interval_label": "15–60m",
+              "interval_minutes_ago": [
+                15.0,
+                60.0
+              ],
+              "internal_weight": 0.3,
+              "sanity_max_abs_return": 0.1,
+              "asset": "silver_usd"
+            }
+          ]
+        }
+      ],
+      "excluded_factors": [
+        {
+          "id": "order_flow",
+          "label": "Order flow / liquidity",
+          "reason": "No verified free source for COMEX aggressor-side flow, depth or volume; not fabricated or proxied by price alone."
+        },
+        {
+          "id": "treasury_yields_live",
+          "label": "U.S. Treasury yields (live)",
+          "reason": "Official daily Treasury par yields are used as HISTORICAL context only. No permitted intraday yield feed is available, so this factor is excluded from the live score."
+        },
+        {
+          "id": "safe_haven",
+          "label": "Safe-haven / equity volatility",
+          "reason": "No verified free, redistribution-permitted live ES futures or VIX feed; no ETF or proxy substituted."
+        }
+      ],
+      "quality": {
+        "required_endpoints": [
+          "gold_usd",
+          "eur_per_usd",
+          "gbp_per_usd",
+          "jpy_per_usd",
+          "cad_per_usd",
+          "chf_per_usd",
+          "sek_per_usd",
+          "silver_usd"
+        ],
+        "endpoints": {
+          "gold_usd": {
+            "ok": true,
+            "label": "Gold (XAU/USD)",
+            "source_ts": "2026-12-23T20:59:26.285069Z",
+            "age_seconds": 3.715,
+            "error": null
+          },
+          "silver_usd": {
+            "ok": true,
+            "label": "Silver (XAG/USD)",
+            "source_ts": "2026-12-23T20:59:24.789921Z",
+            "age_seconds": 5.21,
+            "error": null
+          },
+          "eur_per_usd": {
+            "ok": true,
+            "label": "EUR per USD",
+            "source_ts": "2026-12-23T20:59:24.059653Z",
+            "age_seconds": 5.94,
+            "error": null
+          },
+          "gbp_per_usd": {
+            "ok": true,
+            "label": "GBP per USD",
+            "source_ts": "2026-12-23T20:59:26.381616Z",
+            "age_seconds": 3.618,
+            "error": null
+          },
+          "jpy_per_usd": {
+            "ok": true,
+            "label": "JPY per USD",
+            "source_ts": "2026-12-23T20:59:24.517440Z",
+            "age_seconds": 5.483,
+            "error": null
+          },
+          "cad_per_usd": {
+            "ok": true,
+            "label": "CAD per USD",
+            "source_ts": "2026-12-23T20:59:26.281801Z",
+            "age_seconds": 3.718,
+            "error": null
+          },
+          "chf_per_usd": {
+            "ok": true,
+            "label": "CHF per USD",
+            "source_ts": "2026-12-23T20:59:25.496684Z",
+            "age_seconds": 4.503,
+            "error": null
+          },
+          "sek_per_usd": {
+            "ok": true,
+            "label": "SEK per USD",
+            "source_ts": "2026-12-23T20:59:25.670238Z",
+            "age_seconds": 4.33,
+            "error": null
+          }
+        },
+        "endpoint_issues": [],
+        "required_set_skew_seconds": 2.322,
+        "required_set_max_source_age_seconds": 5.94,
+        "limits": {
+          "max_source_age_seconds": 90.0,
+          "max_cross_endpoint_skew_seconds": 5.0,
+          "anchor_max_lag_seconds": 90.0,
+          "max_gap_seconds": 120.0
+        },
+        "quality_gate_ok": true
+      },
+      "suppression_reasons": [],
+      "smoothing": {
+        "type": "irregular_interval_ema",
+        "half_life_minutes": 5.0,
+        "reset_gap_minutes": 15.0,
+        "formula": "alpha = 1 - 2^(-delta_minutes / half_life_minutes)",
+        "applied": true,
+        "reset": false,
+        "alpha": 0.0669670085,
+        "delta_seconds": 30.0,
+        "previous_as_of": "2026-12-23T20:59:00.000000Z",
+        "previous_smoothed_gsi": 54.52757364,
+        "reason": null
+      },
+      "normalization_policy": {
+        "baseline_samples": 30,
+        "min_baseline_samples": 30,
+        "max_baseline_samples": 30,
+        "lookback_days": 60.0,
+        "same_session_class": true,
+        "strictly_prior": true,
+        "mad_consistency_constant": 1.4826,
+        "overlap_disclosure": "Successive 30-second feature samples overlap and are serially dependent. Baseline dispersion is descriptive only and is not a confidence interval or independent statistical evidence."
+      },
+      "display": {
+        "display_status": "SIMULATED",
+        "data_provenance": "SIMULATED",
+        "current": true,
+        "explanation": "Simulated mode: synthetic fixture for software demonstration only; not real market data."
+      },
+      "warmup": {
+        "ready": true,
+        "factor_total": 3,
+        "factor_ready": 3,
+        "features": [
+          {
+            "id": "gold_ret_0_5m",
+            "label": "Gold 0–5m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "gold_ret_5_15m",
+            "label": "Gold 5–15m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "gold_ret_15_60m",
+            "label": "Gold 15–60m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "usd_ret_0_5m",
+            "label": "Synthetic USD 0–5m return",
+            "factor_id": "synthetic_usd",
+            "factor_label": "Synthetic USD basket (inverse)",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "usd_ret_5_15m",
+            "label": "Synthetic USD 5–15m return",
+            "factor_id": "synthetic_usd",
+            "factor_label": "Synthetic USD basket (inverse)",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "usd_ret_15_60m",
+            "label": "Synthetic USD 15–60m return",
+            "factor_id": "synthetic_usd",
+            "factor_label": "Synthetic USD basket (inverse)",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "silver_ret_0_5m",
+            "label": "Silver 0–5m return",
+            "factor_id": "silver_confirmation",
+            "factor_label": "Silver confirmation",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "silver_ret_5_15m",
+            "label": "Silver 5–15m return",
+            "factor_id": "silver_confirmation",
+            "factor_label": "Silver confirmation",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "silver_ret_15_60m",
+            "label": "Silver 15–60m return",
+            "factor_id": "silver_confirmation",
+            "factor_label": "Silver confirmation",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          }
+        ]
+      }
+    },
+    "gsi-momentum-baseline@0.1.0": {
+      "schema_version": "gsi.snapshot/0.1",
+      "cycle_id": 600,
+      "as_of": "2026-12-23T20:59:30.000000Z",
+      "config_id": "gsi-momentum-baseline@0.1.0",
+      "model_id": "gsi-momentum-baseline",
+      "model_version": "0.1.0",
+      "display_name": "Gold Momentum Baseline",
+      "config_sha256": "ee6e31ed6bed4ed6db9e0559ac09f83364ef840cbf3c65337acbb5a6393125a7",
+      "model_status": "PROVISIONAL_RESEARCH_NOT_V1",
+      "provisional": true,
+      "suppressed": false,
+      "evaluated": true,
+      "raw_gsi": 65.0452808,
+      "smoothed_gsi": 54.09675576,
+      "raw_direction": "BULLISH",
+      "smoothed_direction": "BULLISH",
+      "session": {
+        "name": "new_york",
+        "label": "New York",
+        "low_liquidity": false,
+        "new_york_local": "2026-12-23 15:59:30",
+        "utc_offset_label": "UTC-5 (EST)",
+        "dst": false,
+        "note": "Coarse time-of-day bucket; not an exchange calendar and not holiday-aware."
+      },
+      "factors": [
+        {
+          "id": "gold_momentum",
+          "label": "Gold price momentum",
+          "weight": 1.0,
+          "weight_percent": 100.0,
+          "direction": 1,
+          "direction_note": "Positive gold returns are bullish for the gold-sentiment reading.",
+          "weight_share_of_active": 1.0,
+          "asset": "gold_usd",
+          "asset_label": "Gold (XAU/USD)",
+          "asset_note": null,
+          "status": "OK",
+          "unsigned_weighted_signal": 0.300905616,
+          "F": 0.300905616,
+          "factor_reading": 65.0452808,
+          "weighted_contribution_points": 15.0452808,
+          "missing_reasons": [],
+          "subfeatures": [
+            {
+              "status": "OK",
+              "raw_return": 0.0012100091,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3592.589078,
+                  "source_ts_utc": "2026-12-23T20:59:26.285069Z",
+                  "source_age_seconds": 3.714931,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3588.247266,
+                  "source_ts_utc": "2026-12-23T20:54:25.611175Z",
+                  "source_age_seconds": 4.388825,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": 0.0002630511,
+              "mad": 0.0011959576,
+              "robust_scale_1_4826": 0.0017731268,
+              "scale_denominator": 0.0017731268,
+              "scale_floor": 0.0002,
+              "zero_mad_fallback_used": false,
+              "z": 0.5340610699,
+              "z_over_clip": 0.1780203566,
+              "f": 0.1780203566,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_0_5m",
+              "label": "Gold 0–5m return",
+              "short_label": "0–5m",
+              "interval_label": "0–5m",
+              "interval_minutes_ago": [
+                0.0,
+                5.0
+              ],
+              "internal_weight": 0.4,
+              "sanity_max_abs_return": 0.03,
+              "asset": "gold_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0010509072,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:54:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:54:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3588.247266,
+                  "source_ts_utc": "2026-12-23T20:54:25.611175Z",
+                  "source_age_seconds": 4.388825,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3584.48031,
+                  "source_ts_utc": "2026-12-23T20:44:25.942092Z",
+                  "source_age_seconds": 4.057908,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": -0.001562515,
+              "mad": 0.0004079807,
+              "robust_scale_1_4826": 0.0006048722,
+              "scale_denominator": 0.0006048722,
+              "scale_floor": 0.0003,
+              "zero_mad_fallback_used": false,
+              "z": 4.3206189304,
+              "z_over_clip": 1.4402063101,
+              "f": 1.0,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_5_15m",
+              "label": "Gold 5–15m return",
+              "short_label": "5–15m",
+              "interval_label": "5–15m",
+              "interval_minutes_ago": [
+                5.0,
+                15.0
+              ],
+              "internal_weight": 0.35,
+              "sanity_max_abs_return": 0.04,
+              "asset": "gold_usd"
+            },
+            {
+              "status": "OK",
+              "raw_return": 0.0004857852,
+              "reason": null,
+              "anchors": [
+                {
+                  "role": "start",
+                  "cutoff_utc": "2026-12-23T20:44:30.000000Z",
+                  "anchor_utc": "2026-12-23T20:44:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3584.48031,
+                  "source_ts_utc": "2026-12-23T20:44:25.942092Z",
+                  "source_age_seconds": 4.057908,
+                  "skew_seconds": 0.0
+                },
+                {
+                  "role": "end",
+                  "cutoff_utc": "2026-12-23T19:59:30.000000Z",
+                  "anchor_utc": "2026-12-23T19:59:30.000000Z",
+                  "lag_seconds": 0.0,
+                  "value": 3582.739868,
+                  "source_ts_utc": "2026-12-23T19:59:24.271903Z",
+                  "source_age_seconds": 5.728097,
+                  "skew_seconds": 0.0
+                }
+              ],
+              "median": 0.0019529757,
+              "mad": 0.0006854985,
+              "robust_scale_1_4826": 0.0010163201,
+              "scale_denominator": 0.0010163201,
+              "scale_floor": 0.0005,
+              "zero_mad_fallback_used": false,
+              "z": -1.4436303198,
+              "z_over_clip": -0.4812101066,
+              "f": -0.4812101066,
+              "baseline_n": 30,
+              "baseline_required": 30,
+              "baseline_session": "new_york",
+              "baseline_lookback_days": 60.0,
+              "id": "gold_ret_15_60m",
+              "label": "Gold 15–60m return",
+              "short_label": "15–60m",
+              "interval_label": "15–60m",
+              "interval_minutes_ago": [
+                15.0,
+                60.0
+              ],
+              "internal_weight": 0.25,
+              "sanity_max_abs_return": 0.06,
+              "asset": "gold_usd"
+            }
+          ]
+        }
+      ],
+      "excluded_factors": [
+        {
+          "id": "order_flow",
+          "label": "Order flow / liquidity",
+          "reason": "No verified free source for COMEX aggressor-side flow, depth or volume; not fabricated or proxied by price alone."
+        },
+        {
+          "id": "treasury_yields_live",
+          "label": "U.S. Treasury yields (live)",
+          "reason": "Official daily Treasury par yields are used as HISTORICAL context only. No permitted intraday yield feed is available, so this factor is excluded from the live score."
+        },
+        {
+          "id": "safe_haven",
+          "label": "Safe-haven / equity volatility",
+          "reason": "No verified free, redistribution-permitted live ES futures or VIX feed; no ETF or proxy substituted."
+        }
+      ],
+      "quality": {
+        "required_endpoints": [
+          "gold_usd"
+        ],
+        "endpoints": {
+          "gold_usd": {
+            "ok": true,
+            "label": "Gold (XAU/USD)",
+            "source_ts": "2026-12-23T20:59:26.285069Z",
+            "age_seconds": 3.715,
+            "error": null
+          },
+          "silver_usd": {
+            "ok": true,
+            "label": "Silver (XAG/USD)",
+            "source_ts": "2026-12-23T20:59:24.789921Z",
+            "age_seconds": 5.21,
+            "error": null
+          },
+          "eur_per_usd": {
+            "ok": true,
+            "label": "EUR per USD",
+            "source_ts": "2026-12-23T20:59:24.059653Z",
+            "age_seconds": 5.94,
+            "error": null
+          },
+          "gbp_per_usd": {
+            "ok": true,
+            "label": "GBP per USD",
+            "source_ts": "2026-12-23T20:59:26.381616Z",
+            "age_seconds": 3.618,
+            "error": null
+          },
+          "jpy_per_usd": {
+            "ok": true,
+            "label": "JPY per USD",
+            "source_ts": "2026-12-23T20:59:24.517440Z",
+            "age_seconds": 5.483,
+            "error": null
+          },
+          "cad_per_usd": {
+            "ok": true,
+            "label": "CAD per USD",
+            "source_ts": "2026-12-23T20:59:26.281801Z",
+            "age_seconds": 3.718,
+            "error": null
+          },
+          "chf_per_usd": {
+            "ok": true,
+            "label": "CHF per USD",
+            "source_ts": "2026-12-23T20:59:25.496684Z",
+            "age_seconds": 4.503,
+            "error": null
+          },
+          "sek_per_usd": {
+            "ok": true,
+            "label": "SEK per USD",
+            "source_ts": "2026-12-23T20:59:25.670238Z",
+            "age_seconds": 4.33,
+            "error": null
+          }
+        },
+        "endpoint_issues": [],
+        "required_set_skew_seconds": 0.0,
+        "required_set_max_source_age_seconds": 3.715,
+        "limits": {
+          "max_source_age_seconds": 90.0,
+          "max_cross_endpoint_skew_seconds": 5.0,
+          "anchor_max_lag_seconds": 90.0,
+          "max_gap_seconds": 120.0
+        },
+        "quality_gate_ok": true
+      },
+      "suppression_reasons": [],
+      "smoothing": {
+        "type": "irregular_interval_ema",
+        "half_life_minutes": 5.0,
+        "reset_gap_minutes": 15.0,
+        "formula": "alpha = 1 - 2^(-delta_minutes / half_life_minutes)",
+        "applied": true,
+        "reset": false,
+        "alpha": 0.0669670085,
+        "delta_seconds": 30.0,
+        "previous_as_of": "2026-12-23T20:59:00.000000Z",
+        "previous_smoothed_gsi": 53.31094221,
+        "reason": null
+      },
+      "normalization_policy": {
+        "baseline_samples": 30,
+        "min_baseline_samples": 30,
+        "max_baseline_samples": 30,
+        "lookback_days": 60.0,
+        "same_session_class": true,
+        "strictly_prior": true,
+        "mad_consistency_constant": 1.4826,
+        "overlap_disclosure": "Successive 30-second feature samples overlap and are serially dependent. Baseline dispersion is descriptive only and is not a confidence interval or independent statistical evidence."
+      },
+      "display": {
+        "display_status": "SIMULATED",
+        "data_provenance": "SIMULATED",
+        "current": true,
+        "explanation": "Simulated mode: synthetic fixture for software demonstration only; not real market data."
+      },
+      "warmup": {
+        "ready": true,
+        "factor_total": 1,
+        "factor_ready": 1,
+        "features": [
+          {
+            "id": "gold_ret_0_5m",
+            "label": "Gold 0–5m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "gold_ret_5_15m",
+            "label": "Gold 5–15m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          },
+          {
+            "id": "gold_ret_15_60m",
+            "label": "Gold 15–60m return",
+            "factor_id": "gold_momentum",
+            "factor_label": "Gold price momentum",
+            "status": "OK",
+            "baseline_n": 30,
+            "baseline_required": 30,
+            "reason_code": null,
+            "reason_detail": null
+          }
+        ]
+      }
+    }
+  },
+  "warning": "SIMULATED DATA — synthetic demonstration only."
+}

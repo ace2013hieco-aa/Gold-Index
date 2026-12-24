@@ -1,0 +1,369 @@
+{
+  "schema_version": "gsi.context-snapshot/0.1",
+  "generated_at": "2026-12-24T07:08:12.368586Z",
+  "mode": "SIMULATED",
+  "simulated": true,
+  "excluded_from_score": true,
+  "context": {
+    "generated_at": "2026-12-24T07:08:12.368586Z",
+    "excluded_from_score": true,
+    "treasury": {
+      "key": "treasury",
+      "provenance_label": "HISTORICAL",
+      "status": "OK",
+      "fetched_at": "2026-12-24T07:00:28.872191Z",
+      "cache_age_seconds": 463.496395,
+      "stale": false,
+      "error": null,
+      "data": {
+        "latest": {
+          "date": "2026-12-23",
+          "two_year_pct": 4.86,
+          "ten_year_pct": 5.03,
+          "spread_10y_2y_bp": 17.0
+        },
+        "previous": {
+          "date": "2026-12-22",
+          "two_year_pct": 4.85,
+          "ten_year_pct": 5.02,
+          "spread_10y_2y_bp": 17.0
+        },
+        "spread_change_bp": 0.0,
+        "recent": [
+          {
+            "date": "2026-12-17",
+            "two_year_pct": 4.81,
+            "ten_year_pct": 4.99,
+            "spread_10y_2y_bp": 18.0
+          },
+          {
+            "date": "2026-12-18",
+            "two_year_pct": 4.81,
+            "ten_year_pct": 4.98,
+            "spread_10y_2y_bp": 17.0
+          },
+          {
+            "date": "2026-12-21",
+            "two_year_pct": 4.86,
+            "ten_year_pct": 5.02,
+            "spread_10y_2y_bp": 16.0
+          },
+          {
+            "date": "2026-12-22",
+            "two_year_pct": 4.85,
+            "ten_year_pct": 5.02,
+            "spread_10y_2y_bp": 17.0
+          },
+          {
+            "date": "2026-12-23",
+            "two_year_pct": 4.86,
+            "ten_year_pct": 5.03,
+            "spread_10y_2y_bp": 17.0
+          }
+        ],
+        "year_requested": 2026,
+        "source_url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv",
+        "note": "Official U.S. Treasury daily par yield curve. Daily/prior-business-day context only; excluded from the live GSI score."
+      },
+      "exclusion_note": "Daily/prior-business-day context only; excluded from live GSI.",
+      "significance_note": "Yield levels are percentages; spread is 10Y minus 2Y in basis points."
+    },
+    "frankfurter": {
+      "key": "frankfurter",
+      "provenance_label": "DELAYED",
+      "status": "OK",
+      "fetched_at": "2026-12-24T07:00:28.872191Z",
+      "cache_age_seconds": 463.496395,
+      "stale": false,
+      "error": null,
+      "data": {
+        "date": "2026-12-23",
+        "base": "USD",
+        "rates_per_usd": {
+          "eur_per_usd": 0.9365,
+          "gbp_per_usd": 0.78357,
+          "jpy_per_usd": 161.76,
+          "cad_per_usd": 1.4381,
+          "chf_per_usd": 0.86617,
+          "sek_per_usd": 10.5109
+        },
+        "fx_pairs": {
+          "EURUSD": 1.0678056593699947,
+          "GBPUSD": 1.2762101662901846,
+          "USDJPY": 161.76,
+          "USDCAD": 1.4381,
+          "USDCHF": 0.86617,
+          "USDSEK": 10.5109
+        },
+        "synthetic_usd_basket_reference": 106.322723,
+        "synthetic_disclosure": "Synthetic USD basket — not official ICE DXY.",
+        "note": "Daily ECB euro foreign exchange reference rates via the free Frankfurter API. Not an intraday quote; DELAYED daily context only, excluded from the live GSI score.",
+        "source_url": "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,JPY,CAD,CHF,SEK"
+      },
+      "exclusion_note": "Daily ECB reference rates; DELAYED context only, excluded from live GSI.",
+      "synthetic_disclosure": "Synthetic USD basket — not official ICE DXY."
+    },
+    "events": {
+      "status": "OK",
+      "fomc": {
+        "status": "OK",
+        "error": null,
+        "fetched_at": "2026-12-24T07:00:28.872191Z",
+        "provenance_label": "SCHEDULED",
+        "events": [
+          {
+            "id": "fomc-2026-12-09",
+            "type": "FOMC",
+            "title": "FOMC meeting — December 8–9, 2026",
+            "start_date": "2026-12-08",
+            "end_date": "2026-12-09",
+            "date": "2026-12-09",
+            "decision_time_note": "Policy statement typically released at 14:00 U.S. Eastern on the final day.",
+            "seps": true,
+            "source": "Board of Governors of the Federal Reserve System — FOMC meeting calendar",
+            "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+            "relation": "RECENT"
+          },
+          {
+            "id": "fomc-2027-01-27",
+            "type": "FOMC",
+            "title": "FOMC meeting — January 26–27, 2027",
+            "start_date": "2027-01-26",
+            "end_date": "2027-01-27",
+            "date": "2027-01-27",
+            "decision_time_note": "Policy statement typically released at 14:00 U.S. Eastern on the final day.",
+            "seps": false,
+            "source": "Board of Governors of the Federal Reserve System — FOMC meeting calendar",
+            "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+            "relation": "UPCOMING"
+          }
+        ],
+        "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+      },
+      "bea": {
+        "status": "OK",
+        "error": null,
+        "fetched_at": "2026-12-24T07:00:28.872191Z",
+        "provenance_label": "SCHEDULED",
+        "events": [
+          {
+            "id": "bea-20261125T1330-3",
+            "type": "BEA",
+            "title": "Gross Domestic Product",
+            "date": "2026-11-25",
+            "datetime_utc": "2026-11-25T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261125T1330-7",
+            "type": "BEA",
+            "title": "Personal Income and Outlays",
+            "date": "2026-11-25",
+            "datetime_utc": "2026-11-25T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261125T1330-18",
+            "type": "BEA",
+            "title": "Corporate Profits",
+            "date": "2026-11-25",
+            "datetime_utc": "2026-11-25T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261202T1330-16",
+            "type": "BEA",
+            "title": "GDP by County and Personal Income by County",
+            "date": "2026-12-02",
+            "datetime_utc": "2026-12-02T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261208T1330-0",
+            "type": "BEA",
+            "title": "U.S. International Trade in Goods and Services",
+            "date": "2026-12-08",
+            "datetime_utc": "2026-12-08T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261210T1330-14",
+            "type": "BEA",
+            "title": "Real Personal Consumption Expenditures by State and Real Personal Income by State",
+            "date": "2026-12-10",
+            "datetime_utc": "2026-12-10T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261218T1330-15",
+            "type": "BEA",
+            "title": "U.S. International Transactions and Investment Position",
+            "date": "2026-12-18",
+            "datetime_utc": "2026-12-18T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261218T1500-17",
+            "type": "BEA",
+            "title": "Experimental Quarterly Consumer Spending by State",
+            "date": "2026-12-18",
+            "datetime_utc": "2026-12-18T15:00:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261223T1330-4",
+            "type": "BEA",
+            "title": "Gross Domestic Product",
+            "date": "2026-12-23",
+            "datetime_utc": "2026-12-23T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261223T1330-8",
+            "type": "BEA",
+            "title": "Personal Income and Outlays",
+            "date": "2026-12-23",
+            "datetime_utc": "2026-12-23T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261223T1330-11",
+            "type": "BEA",
+            "title": "Gross Domestic Product by State and Personal Income by State",
+            "date": "2026-12-23",
+            "datetime_utc": "2026-12-23T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261223T1330-12",
+            "type": "BEA",
+            "title": "Gross Domestic Product by State and Personal Income by State",
+            "date": "2026-12-23",
+            "datetime_utc": "2026-12-23T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20261223T1330-19",
+            "type": "BEA",
+            "title": "Corporate Profits",
+            "date": "2026-12-23",
+            "datetime_utc": "2026-12-23T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "RECENT"
+          },
+          {
+            "id": "bea-20270107T1330-1",
+            "type": "BEA",
+            "title": "U.S. International Trade in Goods and Services",
+            "date": "2027-01-07",
+            "datetime_utc": "2027-01-07T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "UPCOMING"
+          },
+          {
+            "id": "bea-20270128T1330-5",
+            "type": "BEA",
+            "title": "Gross Domestic Product",
+            "date": "2027-01-28",
+            "datetime_utc": "2027-01-28T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "UPCOMING"
+          },
+          {
+            "id": "bea-20270128T1330-9",
+            "type": "BEA",
+            "title": "Personal Income and Outlays",
+            "date": "2027-01-28",
+            "datetime_utc": "2027-01-28T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "UPCOMING"
+          },
+          {
+            "id": "bea-20270204T1330-2",
+            "type": "BEA",
+            "title": "U.S. International Trade in Goods and Services",
+            "date": "2027-02-04",
+            "datetime_utc": "2027-02-04T13:30:00.000000Z",
+            "source": "U.S. Bureau of Economic Analysis — Release Schedule (machine-readable JSON)",
+            "source_url": "https://www.bea.gov/news/schedule",
+            "relation": "UPCOMING"
+          }
+        ],
+        "source_url": "https://apps.bea.gov/API/signup/release_dates.json",
+        "note": "BEA releases only; CPI/NFP are not inferred from BEA data."
+      },
+      "unavailable": [
+        {
+          "id": "cpi_nfp_calendar",
+          "label": "CPI / NFP release dates",
+          "status": "UNAVAILABLE",
+          "detail": "BLS pages returned HTTP 403 during Step 0A discovery. Access controls were not bypassed, so official CPI/NFP dates are not shown or guessed."
+        },
+        {
+          "id": "retail_sales_other_calendars",
+          "label": "Other macro calendar events",
+          "status": "UNAVAILABLE",
+          "detail": "Only FOMC and BEA schedules are fetched. No third-party calendar is substituted."
+        }
+      ],
+      "note": "Calendar context only. Events are not used in the GSI score."
+    },
+    "synthetic_disclosure": "Synthetic USD basket — not official ICE DXY.",
+    "sources": {
+      "treasury": {
+        "name": "U.S. Department of the Treasury — Daily Treasury Par Yield Curve Rates",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv",
+        "provenance_label": "HISTORICAL"
+      },
+      "frankfurter": {
+        "name": "Frankfurter — ECB daily euro foreign exchange reference rates",
+        "url": "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,JPY,CAD,CHF,SEK",
+        "provenance_label": "DELAYED"
+      },
+      "fomc": {
+        "name": "Federal Reserve Board — FOMC meeting calendar",
+        "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+        "provenance_label": "SCHEDULED"
+      },
+      "bea": {
+        "name": "U.S. BEA — Release Schedule JSON",
+        "url": "https://apps.bea.gov/API/signup/release_dates.json",
+        "provenance_label": "SCHEDULED"
+      }
+    },
+    "comparison": {
+      "live_synthetic_usd_index": 105.92248159105738,
+      "daily_reference_synthetic_usd_index": 106.322723,
+      "difference_points": -0.4002414089426196,
+      "note": "Intraday synthetic basket vs daily ECB-reference synthetic basket, using the same ICE formula. Levels differ by construction because the daily reference is a once-a-day fixing. Not used in the score."
+    }
+  }
+}

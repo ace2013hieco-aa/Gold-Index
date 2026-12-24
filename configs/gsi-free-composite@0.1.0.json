@@ -1,0 +1,196 @@
+{
+  "schema_version": "gsi.model-config/0.1",
+  "config_id": "gsi-free-composite@0.1.0",
+  "model_id": "gsi-free-composite",
+  "model_version": "0.1.0",
+  "display_name": "Free-Data Composite GSI",
+  "short_name": "Composite",
+  "role": "Headline prototype model",
+  "status": "PROVISIONAL_RESEARCH_NOT_V1",
+  "description": "Fixed-weight composite of gold price momentum, a synthetic USD basket (inverse sign) and silver confirmation. Only factors with verified, free, live observations are active. Order flow, live Treasury yields and safe-haven inputs are excluded and disclosed.",
+  "score": {
+    "neutral": 50.0,
+    "span": 50.0,
+    "clip_z": 3.0,
+    "aggregation": "fixed_weight_sum",
+    "missing_factor_policy": "suppress_entire_model_no_renormalization",
+    "missing_subfeature_policy": "factor_missing_no_imputation"
+  },
+  "normalization": {
+    "method": "causal_rolling_robust_median_mad",
+    "mad_consistency_constant": 1.4826,
+    "zero_mad_fallback": "feature_scale_floor",
+    "baseline_samples": 30,
+    "min_baseline_samples": 30,
+    "max_baseline_samples": 30,
+    "lookback_days": 60,
+    "same_session_class": true,
+    "strictly_prior": true,
+    "sample_kind": "prior_overlapping_feature_observations",
+    "overlap_disclosure": "Successive 30-second feature samples overlap and are serially dependent. Baseline dispersion is descriptive only and is not a confidence interval or independent statistical evidence."
+  },
+  "smoothing": {
+    "type": "irregular_interval_ema",
+    "half_life_minutes": 5.0,
+    "reset_gap_minutes": 15.0,
+    "first_value": "raw",
+    "formula": "alpha = 1 - 2^(-delta_minutes / half_life_minutes)"
+  },
+  "quality": {
+    "max_source_age_seconds": 90,
+    "max_cross_endpoint_skew_seconds": 5,
+    "anchor_max_lag_seconds": 90,
+    "max_gap_seconds": 120,
+    "required_quality_for_score": true,
+    "sanity_policy": "reject_feature_return_and_suppress_affected_score",
+    "gap_check_scope": "between the oldest and newest price anchors used by each feature"
+  },
+  "evidence": {
+    "horizons_minutes": [15, 30, 60],
+    "forward_price_asset": "gold_usd",
+    "forward_return": "simple",
+    "resolution_tolerance_seconds": 90,
+    "resolution_policy": "first stored future gold observation at or after target, within tolerance; otherwise leave unresolved",
+    "prediction_rule": "smoothed_gsi > 50 bullish, < 50 bearish, = 50 neutral and excluded from directional agreement"
+  },
+  "factors": [
+    {
+      "id": "gold_momentum",
+      "label": "Gold price momentum",
+      "weight": 0.6,
+      "direction": 1,
+      "direction_note": "Positive gold returns are bullish for the gold-sentiment reading.",
+      "asset": "gold_usd",
+      "required_endpoints": ["gold_usd"],
+      "subfeatures": [
+        {
+          "id": "gold_ret_0_5m",
+          "label": "Gold 0–5m return",
+          "short_label": "0–5m",
+          "interval_minutes_ago": [0, 5],
+          "internal_weight": 0.4,
+          "scale_floor": 0.0002,
+          "sanity_max_abs_return": 0.03
+        },
+        {
+          "id": "gold_ret_5_15m",
+          "label": "Gold 5–15m return",
+          "short_label": "5–15m",
+          "interval_minutes_ago": [5, 15],
+          "internal_weight": 0.35,
+          "scale_floor": 0.0003,
+          "sanity_max_abs_return": 0.04
+        },
+        {
+          "id": "gold_ret_15_60m",
+          "label": "Gold 15–60m return",
+          "short_label": "15–60m",
+          "interval_minutes_ago": [15, 60],
+          "internal_weight": 0.25,
+          "scale_floor": 0.0005,
+          "sanity_max_abs_return": 0.06
+        }
+      ]
+    },
+    {
+      "id": "synthetic_usd",
+      "label": "Synthetic USD basket (inverse)",
+      "weight": 0.25,
+      "direction": -1,
+      "direction_note": "USD strength is treated as bearish for gold, so the weighted USD-basket signal enters with a negative sign. This is a synthetic six-currency basket, not the official ICE DXY.",
+      "asset": "synthetic_usd_index",
+      "required_endpoints": [
+        "eur_per_usd",
+        "gbp_per_usd",
+        "jpy_per_usd",
+        "cad_per_usd",
+        "chf_per_usd",
+        "sek_per_usd"
+      ],
+      "subfeatures": [
+        {
+          "id": "usd_ret_0_5m",
+          "label": "Synthetic USD 0–5m return",
+          "short_label": "0–5m",
+          "interval_minutes_ago": [0, 5],
+          "internal_weight": 0.4,
+          "scale_floor": 0.0001,
+          "sanity_max_abs_return": 0.02
+        },
+        {
+          "id": "usd_ret_5_15m",
+          "label": "Synthetic USD 5–15m return",
+          "short_label": "5–15m",
+          "interval_minutes_ago": [5, 15],
+          "internal_weight": 0.35,
+          "scale_floor": 0.00015,
+          "sanity_max_abs_return": 0.03
+        },
+        {
+          "id": "usd_ret_15_60m",
+          "label": "Synthetic USD 15–60m return",
+          "short_label": "15–60m",
+          "interval_minutes_ago": [15, 60],
+          "internal_weight": 0.25,
+          "scale_floor": 0.00025,
+          "sanity_max_abs_return": 0.04
+        }
+      ]
+    },
+    {
+      "id": "silver_confirmation",
+      "label": "Silver confirmation",
+      "weight": 0.15,
+      "direction": 1,
+      "direction_note": "Positive silver returns confirm a precious-metals bid and are treated as bullish for gold sentiment.",
+      "asset": "silver_usd",
+      "required_endpoints": ["silver_usd"],
+      "subfeatures": [
+        {
+          "id": "silver_ret_0_5m",
+          "label": "Silver 0–5m return",
+          "short_label": "0–5m",
+          "interval_minutes_ago": [0, 5],
+          "internal_weight": 0.35,
+          "scale_floor": 0.0004,
+          "sanity_max_abs_return": 0.05
+        },
+        {
+          "id": "silver_ret_5_15m",
+          "label": "Silver 5–15m return",
+          "short_label": "5–15m",
+          "interval_minutes_ago": [5, 15],
+          "internal_weight": 0.35,
+          "scale_floor": 0.0005,
+          "sanity_max_abs_return": 0.07
+        },
+        {
+          "id": "silver_ret_15_60m",
+          "label": "Silver 15–60m return",
+          "short_label": "15–60m",
+          "interval_minutes_ago": [15, 60],
+          "internal_weight": 0.3,
+          "scale_floor": 0.0008,
+          "sanity_max_abs_return": 0.1
+        }
+      ]
+    }
+  ],
+  "excluded_factors": [
+    {
+      "id": "order_flow",
+      "label": "Order flow / liquidity",
+      "reason": "No verified free source for COMEX aggressor-side flow, depth or volume; not fabricated or proxied by price alone."
+    },
+    {
+      "id": "treasury_yields_live",
+      "label": "U.S. Treasury yields (live)",
+      "reason": "Official daily Treasury par yields are used as HISTORICAL context only. No permitted intraday yield feed is available, so this factor is excluded from the live score."
+    },
+    {
+      "id": "safe_haven",
+      "label": "Safe-haven / equity volatility",
+      "reason": "No verified free, redistribution-permitted live ES futures or VIX feed; no ETF or proxy substituted."
+    }
+  ]
+}

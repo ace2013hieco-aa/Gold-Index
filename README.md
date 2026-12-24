@@ -1,0 +1,291 @@
+# GSI Step 0A — Browser-Based Intraday Gold Sentiment Feasibility Prototype
+
+**Status:** Step 0A feasibility prototype (`v0.1.0`) · **provisional research, not GSI v1.0, not a probability, not investment advice, no trading**
+**Modes:** `LIVE` (real free observations from Gold-API.com) and an isolated, persistently labelled `SIMULATED` synthetic demo
+**Runtime:** Python 3.12 standard library only + SQLite + vanilla HTML/CSS/JS (no pip install, no CDN, no external JS/CSS/fonts)
+
+![Live dashboard overview](screenshots/live-overview.png)
+
+The Gold Sentiment Index (GSI) is a bounded **directional sentiment reading on a 0–100 scale** (`50` neutral, endpoints reachable, **not a probability**). Step 0A asks one narrow feasibility question: can a browser-based, fully transparent intraday GSI be fed only by free, access-respecting data sources, with honest handling of warm-up, missing data, staleness, and forward-outcome evidence?
+
+This repository is the working answer: a live collector, causal scoring engine, versioned configs, exploratory evidence and offline ablation, SQLite storage, read-only JSON/CSV API, and a six-section dashboard with provenance labels and a persistent simulated-mode banner.
+
+---
+
+## What is in the box
+
+- **Live data collection:** 8 no-key Gold-API.com endpoints (gold, silver, six per-USD FX rates), polled at `:15`/`:45` UTC, raw cycles stored before evaluation.
+- **Two independently evaluated models:**
+  - **Free-Data Composite GSI** — gold momentum `0.60` (`+1`), synthetic USD basket `0.25` (`−1`), silver confirmation `0.15` (`+1`).
+  - **Gold Momentum Baseline** — gold momentum `1.00` (`+1`).
+- **Transparent engine:** causal 30-sample same-session baseline, median/MAD normalization with feature-specific floors, clipping, factor breakdown with contribution points, explicit quality gates and no imputation, irregular-time EMA smoothing (half-life 5 min) with raw and smoothed values separate.
+- **Forward outcomes (exploratory):** simple gold returns at 15/30/60 minutes from the first stored tick at/after the target within a 90-second tolerance; pending/unresolved/frozen rules; no look-ahead.
+- **Evidence:** per-model/horizon counts, directional agreement, Spearman rank correlation, fixed score buckets, and offline leave-one-factor-out ablation (research diagnostic only; live weights never change).
+- **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
+- **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`.
+- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 141 stdlib tests, headless-Chrome smoke/screenshot tools.
+
+![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
+
+---
+
+## Quick start
+
+**Requirements:** Python 3.12+ (tested on 3.12.10, Windows; SQLite 3.49 bundled with Python), a modern browser, and ordinary internet access to `api.gold-api.com` for live mode. No third-party Python packages are needed.
+
+### Windows
+
+```bat
+start.bat
+```
+
+Opens the live dashboard at [http://127.0.0.1:8765/](http://127.0.0.1:8765/). `start.bat` uses `py -3` or `python` from `PATH`; set the `PYTHON` environment variable to point at a specific interpreter if needed.
+
+### macOS / Linux
+
+```sh
+chmod +x start.sh
+./start.sh
+```
+
+or directly:
+
+```sh
+python3 run.py run
+```
+
+Options: `--port 8770`, `--host 127.0.0.1` (default bind is loopback only), `--no-collector` (serve stored data without polling).
+
+### First live run
+
+- `run.py run` creates `runtime/live.sqlite3` if missing, warms the read cache, starts the background collector and serves the dashboard.
+- The **first 150 cycles (~75 minutes)** are warm-up: every score is suppressed until each subfeature has 30 strictly prior valid samples in the same coarse session class. The dashboard shows explicit warm-up/staleness/quality explanations rather than inventing a score.
+- Live history is **accumulated by polling only**. Disclosed history from Gold-API.com is key/premium-gated and is not used.
+- Closing the terminal stops both server and collector. Re-running resumes from the accumulated store.
+
+### Simulated demo (explicit opt-in)
+
+Simulated data is synthetic, lives in `runtime/simulated.sqlite3`, never mixes with live data, always shows a persistent non-dismissible banner and `SIMULATED` badges, and exports only to `exports/simulated/`.
+
+```sh
+# Option A: auto-generate a now-aligned synthetic fixture and serve it
+python run.py run --simulated --port 8770
+
+# Option B: reproduce the pinned fixture used for the shipped screenshots/exports
+python run.py simulate --minutes 300 --seed 20261223 --end 2026-12-23T21:00:00Z --export
+python run.py run --simulated --port 8770
+```
+
+The shipped fixture has 600 cycles (300 minutes at 30-second cadence), 1,200 snapshots, 900 evaluated snapshots (450 per model) and 2,280 resolved / 420 unresolved outcomes. The live mode can never fall back to it.
+
+---
+
+## Dashboard guide
+
+| Section | What it shows |
+|---|---|
+| **Overview** | Headline model (`Free-Data Composite GSI`), raw vs smoothed reading, 0–100 gauge, status explanation, alerts, current market tape (gold, silver, synthetic USD basket, session/low-liquidity flag), model comparison, live mock tape of accumulated observations. |
+| **Factor breakdown** | Per-active model: each factor with weight, direction, factor value `F`, **contribution points** `50 × w × F`, and every subfeature's return window, raw return, baseline median/MAD, Z, clipped signal, baseline sample count and status. |
+| **Market & context** | Gold/silver/FX table with source timestamps and provenance, **synthetic USD basket** disclosure (“not official ICE DXY”), compare table vs dampened daily context sources, Treasury 2Y/10Y/spread, daily ECB/Frankfurter cross-check, official FOMC/BEA calendar events, and disclosed gaps (BLS CPI/NFP HTTP 403). |
+| **History** | Custom canvas chart of GSI (raw + smoothed per model) over gold, plus a filterable/paginated **observation browser** (model, status, session) with per-row 15m/30m/60m outcomes, resolution status/reason, forward return and provenance; click any row for full snapshot detail. |
+| **Evidence** | Per-model/horizon exploratory stats (scored, resolved, pending, unresolved, directional agreement, Spearman ρ, score buckets) and the offline leave-one-factor-out ablation table, with “not validation” warnings. |
+| **Methodology & disclosures** | Formula cards, weights, gates, excluded factors, outcome/smoothing/session rules, source register, status-label glossary and limitations. |
+
+A strict `Content-Security-Policy` (`default-src 'self'`) is sent with the app; all charts are drawn with local Canvas code and no external assets are loaded.
+
+---
+
+## How the index is calculated (summary)
+
+```
+GSI = 50 + 50 × Σ_i (w_i × F_i)          active weights sum to 1, F_i ∈ [−1, +1]
+F_i = direction_i × Σ_j (v_j × clip(Z_j / 3, −1, +1))
+Z_j = (X_j − median(B_j)) / max(1.4826 × MAD(B_j), scale_floor_j)
+alpha = 1 − 2^(−Δt / 5 min)              smoothed_t = alpha × raw_t + (1 − alpha) × smoothed_{t−1}
+```
+
+- **Subfeatures:** non-overlapping returns `0–5m`, `5–15m`, `15–60m` with factor-specific sub-weights (gold `0.40/0.35/0.25`, USD `0.40/0.35/0.25`, silver `0.35/0.35/0.30`).
+- **Baseline:** the 30 most recent valid strictly prior raw subfeature observations in the same coarse session class within 60 days; `min = max = 30`; MAD floor falls back to the feature-specific `scale_floor`.
+- **No neutral imputation:** any missing/rejected subfeature makes the whole factor `MISSING`; any required factor or quality failure suppresses the **entire model score** for that cycle. Missing subfeatures/factors/endpoints are disclosed with reasons. Active weights are fixed and never renormalized at runtime.
+- **Quality limits:** `max_source_age_seconds=90`, `max_cross_endpoint_skew_seconds=5`, `anchor_max_lag_seconds=90`, `max_gap_seconds=120`; finite positive payloads; composite requires all 8 endpoints, baseline requires gold only; sanity limits per subfeature reject outlier returns.
+- **Smoothing:** resets to raw on the first valid score or after gaps > 15 minutes; suppressed snapshots never update smoothing state. Raw and smoothed values are always shown separately; evidence uses `smoothed_gsi`.
+- **Sessions:** custom U.S. Eastern DST logic (no tz database), coarse time-of-day buckets — `overlap` 08–12, `new_york` 12–17, `london` 03–08, `asia` 19–03, `off_hours` 17–19, `closed` Fri 17:00–Sun 17:00 ET — with `asia`/`off_hours`/`closed` flagged low-liquidity. Not an exchange calendar; not holiday-aware.
+- **Forward outcomes:** entry at the snapshot's cycle; target `t + 15/30/60m`; exit = first stored future gold observation at/after target within 90 s; simple return; `PENDING` until the target passed and inside grace, `RESOLVED` frozen once found, `UNRESOLVED` after grace without a qualifying tick. No interpolation, no look-ahead.
+- **Synthetic USD basket:** official ICE USDX formula applied to the six live Gold-API per-USD FX rates, always labelled **“Synthetic USD basket — not official ICE DXY.”**
+
+The authoritative rules, tables and edge cases are in [`specifications/GSI-browser-prototype-methodology.md`](specifications/GSI-browser-prototype-methodology.md). Numeric parameters live in the two versioned JSON configs; the engine reads them from config rather than hard-coding.
+
+---
+
+## Data sources, provenance and access controls
+
+| Source | Use | Status |
+|---|---|---|
+| **Gold-API.com** 8 endpoints (`XAU`, `XAG`, `XAU/EUR`, `XAU/GBP`, `XAU/JPY`, `XAU/CAD`, `XAU/CHF`, `XAU/SEK`) | Only live scoring input; 30-second polls; aggregator of unnamed providers, not exchange-level | `LIVE` / `HISTORICAL` when stored |
+| ICE USDX FAQ formula | Methodology attribution for synthetic USD basket | documentation reference only |
+| U.S. Treasury daily par yield curve | 2Y/10Y/spread context | `HISTORICAL`, excluded from score |
+| Frankfurter API (ECB daily reference rates) | Daily FX cross-check | `DELAYED`, excluded from score |
+| Federal Reserve FOMC calendar, BEA release schedule JSON | Official scheduled events | `SCHEDULED`, context only |
+| BLS CPI/NFP calendar | Blocked by HTTP 403; not bypassed | `UNAVAILABLE`, disclosed gap |
+| COMEX order flow, intraday Treasury yields, live ES/VIX | No verified free permissioned source | excluded in configs, `UNAVAILABLE` |
+
+Rejected candidates included Yahoo Finance (terms restrict automated collection), Stooq (JS verification wall), Massive/Polygon (keyed, delayed), cTrader (broker credentials), FRED (keyed), Deriv public WebSocket (no USDSEK, unclear terms), Gold-API historical minute data (premium/key-gated) and BLS (403). **No access control was bypassed and no paid/keyed source is used.** Full details: [`data-sources/source-register.md`](data-sources/source-register.md).
+
+---
+
+## CLI reference
+
+Run from the project root (`python run.py <command> ...`). All commands accept `--root`; data-mode commands accept `--simulated` where noted. JSON output is available with `--json` on most commands.
+
+| Command | Purpose |
+|---|---|
+| `run` | Serve dashboard. Live + collector by default; `--simulated` uses the isolated demo store; `--host`, `--port`, `--no-collector`, `--regenerate-simulated`, `--simulate-minutes`, `--simulate-seed`. |
+| `collect` | Poll Gold-API once (`--once`, default) or repeatedly and rebuild the live store. |
+| `import-raw` | Idempotently import raw JSONL poll cycles into the live store (default `runtime/raw_polls.jsonl`); rejects simulated-labelled cycles. |
+| `rebuild` | Re-evaluate all raw cycles, persist snapshots (incremental append when unchanged) and resolve outcomes; `--simulated` supported. |
+| `evidence` | Recompute exploratory forward-outcome evidence; `--now`, `--markdown PATH`, `--simulated`, `--json`. |
+| `export` | Write CSV/JSON exports + manifest to `exports/live` or `exports/simulated`; `--out-dir`, `--no-context`. |
+| `simulate` | Generate the isolated synthetic fixture (`--minutes`, `--seed`, `--end`, `--export`); never touches the live store. |
+| `status` | Show store, meta, latest score status for live (and simulated summary). |
+
+Examples:
+
+```sh
+python run.py collect --once
+python run.py rebuild
+python run.py evidence --markdown reports/live-evidence.md
+python run.py export
+python run.py export --simulated
+python run.py status
+```
+
+Exit codes: `0` success, `130` interrupt, `2` CLI usage/validation errors handled by the CLI.
+
+---
+
+## Exports
+
+`python run.py export` writes to `exports/live/`; `--simulated` writes only to `exports/simulated/`. Each directory contains:
+
+- `gsi_history.csv`, `gsi_history.json` — one row per model per stored cycle with status, scores, session, provenance, factors and 15/30/60m outcomes;
+- `gsi_latest_dashboard.json` — full dashboard payload at export time;
+- `gsi_latest_snapshots.json` — latest evaluated snapshots for both models;
+- `evidence.json`, `evidence_summary.md` — exploratory forward-outcome stats, ablation and warnings;
+- `context_snapshot.json` — context sources/provenance at export time;
+- `export_manifest.json` — schema, timestamp, mode, row count, file sizes and SHA-256 hashes.
+
+Simulated exports additionally carry `mode: "SIMULATED"`, `simulated: true` and explicit “SIMULATED DATA — synthetic, not real market observations” warnings. Live exports are never mixed with simulated data.
+
+---
+
+## Configuration & versioning
+
+- `configs/gsi-free-composite@0.1.0.json` — SHA-256 `6fc57020865bdaf464464d8a1af576ed76595672945dac12f9f1174882e1c61d`
+- `configs/gsi-momentum-baseline@0.1.0.json` — SHA-256 `ee6e31ed6bed4ed6db9e0559ac09f83364ef840cbf3c65337acbb5a6393125a7`
+
+Configs carry weights, direction, subfeature windows/weights/scale floors/sanity limits, baseline parameters, quality limits, smoothing half-life/reset, session definitions, outcome horizons/tolerance and provenance metadata. Changing methodology parameters requires a new model version and config file (update the version fields rather than editing a released version in place). A config-hash change replaces that model's snapshots and clears its outcomes; with an unchanged hash, new snapshots are appended incrementally and existing resolved outcomes stay frozen. The read cache is invalidated via committed generation counters (safe across WAL reuse/checkpoints) and never caches uncommitted reads.
+
+---
+
+## Tests, browser QA and screenshots
+
+```sh
+# 141 standard-library unit/integration tests (temp stores only; no network required)
+python -m unittest discover -s tests -t . -p 'test_*.py'
+
+# Headless-Chrome visual/console smoke + screenshots against a running server
+python tools/ui_smoke.py http://127.0.0.1:8770/
+python tools/ui_screens.py http://127.0.0.1:8770/ sim runtime/screens
+python tools/ui_smoke.py http://127.0.0.1:8765/
+python tools/ui_screens.py http://127.0.0.1:8765/ live runtime/screens
+```
+
+`tools/ui_smoke.py` and `tools/ui_screens.py` launch a local headless Chrome/Chromium via the Chrome DevTools Protocol (`tools/cdp_client.py`; set `CHROME_PATH` if Chrome is not auto-detected). They check history loading, section rendering, console errors, mode banners and horizontal overflow, and save section/full-page screenshots. The shipped screenshots in [`screenshots/`](screenshots/) are captures of the live and simulated dashboards (`live-*.png`, `sim-*.png`).
+
+Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression, smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing, exports, CLI and HTTP API/security headers. No test touches the real network; the running live collector is independent.
+
+---
+
+## Docker
+
+```sh
+docker build -t gsi-step0a:0.1.0 .
+docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime gsi-step0a:0.1.0
+```
+
+- The image runs LIVE mode inside the container, binding `0.0.0.0:8765`; the published port above is restricted to host loopback.
+- The named volume preserves the accumulated live store and raw cycles across container restarts. Without it, the container starts a fresh warm-up every run.
+- Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`).
+- Docker is optional; the project runs directly with Python 3.12 alone. (Docker was not available in the build environment; the Dockerfile is provided as a standard, dependency-free wrapper and was not executed there.)
+
+---
+
+## Sharing and repository status
+
+- The project is self-contained: copy the folder and run `start.bat` / `./start.sh` on a machine with Python 3.12+. A portable zip of the source tree is produced at `dist/gsi-step0a-portable.zip` when available.
+- `runtime/` (databases, WAL/SHM, logs, PIDs, raw import files) is local state and is excluded from git/zip sharing; exports, screenshots, reports and docs are included.
+- **No git remote was supplied by the user.** A local git repository may be initialized with a local commit if git is available; no remote is configured and **nothing has been pushed** to GitHub or any other host. To publish later, an authorized remote URL and credentials must be supplied explicitly, then `git remote add origin <url> && git push -u origin <branch>` can be run by the operator. See the dated report for the exact repository status and commit hash.
+- No GitHub remote, credentials or push authorization were invented, and no claim of remote publication is made.
+
+---
+
+## Project layout
+
+```
+gsi-step0a/
+├─ run.py                     CLI entry point
+├─ start.bat, start.sh        one-command local launchers (live by default)
+├─ Dockerfile, .dockerignore, .gitignore
+├─ configs/                   versioned model configs (weights, gates, outcomes, provenance)
+├─ gsi/
+│  ├─ providers.py            Gold-API endpoints, synthetic USD index, safe HTTP GET
+│  ├─ collector.py            aligned 30s polling loop
+│  ├─ timeutil.py             UTC + custom U.S. Eastern DST/session buckets
+│  ├─ db.py                   SQLite schema, storage, incremental snapshots, read cache
+│  ├─ engine.py               causal features, normalization, factors, GSI, smoothing
+│  ├─ outcomes.py             forward-outcome resolution/freeze
+│  ├─ evidence.py             exploratory stats + offline leave-one-factor-out ablation
+│  ├─ context.py              context-only sources, parsing, caching, register
+│  ├─ pipeline.py             rebuild orchestration
+│  ├─ dashboard.py            dashboard/history/snapshot payload builders
+│  ├─ export.py               CSV/JSON exports + manifest
+│  ├─ simulate.py             deterministic, labelled synthetic fixture
+│  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
+│  └─ cli.py                  argparse CLI
+├─ web/                       index.html, app.js, styles.css, favicon.svg
+├─ tests/                     141 stdlib unit/integration tests
+├─ tools/                     ui_smoke.py, ui_screens.py, cdp_client.py
+├─ specifications/            GSI-browser-prototype-methodology.md
+├─ data-sources/              source-register.md
+├─ reports/                   dated feasibility report and live evidence markdown
+├─ exports/live/              real-data exports + manifest
+├─ exports/simulated/         isolated simulated exports + manifest
+├─ screenshots/               live-*.png and sim-*.png captures
+├─ runtime/                   local stores/logs (gitignored, created at run time)
+├─ README.md, ROADMAP.md
+```
+
+HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`; static routes `/`, `/index.html`, `/styles.css`, `/app.js`, `/favicon.svg`, `/configs/<active-config>`. Only `GET` and `HEAD` are allowed; other methods return `405`; responses use `Cache-Control: no-store` (static: `no-cache`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a strict CSP. Internal storage keys (`_cycle_id`, `_evaluated`) are stripped from public API payloads.
+
+---
+
+## Limitations and guardrails (read before interpreting anything)
+
+1. **Exploratory only.** Evidence is a short, non-independent, overlapping 30-second sample from one accumulation window. No significance tests, predictive claims or skill validation are made. Nothing here approves GSI v1.0 or advances beyond Step 0A.
+2. **Not a probability.** The 0–100 scale is directional sentiment; `50` is neutral. It is not a forecast, confidence score, expected return or trade signal.
+3. **Source quality.** Gold-API.com is an aggregator of unnamed upstream providers with ~30-second updates, not exchange-level data or COMEX order flow. Timestamp skew/staleness gates mitigate but do not eliminate source risk.
+4. **No intraday warm-start history.** Historical minute data is gated; live scores exist only after accumulated warm-up (~75 minutes of 30-second cycles per session class; session-class baselines can take longer across session transitions).
+5. **Composite is provisional.** Order flow, live Treasury yields and live safe-haven/vol signals are excluded due to lack of verified free sources; the three active factors are not a final factor set. Synthetic USD basket is not official ICE DXY.
+6. **Context gaps.** BLS CPI/NFP calendar is unavailable (HTTP 403, not bypassed). Treasury/Frankfurter data are daily context and never enter the live score. Sessions are coarse, DST-aware time buckets, not an exchange holiday calendar.
+7. **Outcome gaps are real.** A missing tick inside the 90-second tolerance yields `UNRESOLVED`; gaps are not filled or interpolated. Pending outcomes remain pending until the target has passed.
+8. **Prototype security/operational scope.** Read-only local server bound to `127.0.0.1` by default; no authentication, multi-user support, broker connectivity, order execution, database migration framework or high-availability guarantees. No paid feeds, API keys, broker OAuth or order execution are implemented.
+9. **Simulated data is never evidence.** It is deterministic synthetic data for UI/software demonstration only, isolated in its own store and exports, with persistent banners and warnings.
+
+---
+
+## Documentation map
+
+- [`specifications/GSI-browser-prototype-methodology.md`](specifications/GSI-browser-prototype-methodology.md) — full formulas, gates, outcome/evidence/session rules, data modes.
+- [`data-sources/source-register.md`](data-sources/source-register.md) — included, context-only, excluded and rejected sources; access-control notes; polling policy.
+- [`reports/2026-12-24-gsi-step0a-feasibility-report.md`](reports/2026-12-24-gsi-step0a-feasibility-report.md) — dated report with final live/simulated counts, evidence highlights, verification and repository status.
+- [`ROADMAP.md`](ROADMAP.md) — Step 0A completion status, gates, and work that explicitly requires further approval.

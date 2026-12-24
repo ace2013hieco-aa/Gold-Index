@@ -1,0 +1,456 @@
+"""Standard-library HTTP server and JSON/CSV API for the GSI dashboard."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import traceback
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from . import APP_NAME, __version__, db
+from .config import load_configs, public_config
+from .context import SOURCE_REGISTER, get_context
+from .dashboard import LIMITATIONS, build_dashboard, build_history_rows, get_snapshot_detail
+from .evidence import compute_evidence
+from .export import history_json_payload, rows_to_csv
+from .outcomes import resolve_outcomes
+from .pipeline import load_project_configs
+from .timeutil import format_utc, now_utc, parse_utc
+
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+}
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+}
+CSP = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+class AppContext:
+    def __init__(self, root: Path, mode: str, configs: list[dict[str, Any]], context_fetchers=None):
+        self.root = Path(root)
+        self.mode = mode
+        self.configs = configs
+        self.paths = db.paths_for_mode(root, mode)
+        self.context_fetchers = context_fetchers
+        self.web_dir = self.root / "web"
+
+
+class GSIServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address, app_ctx: AppContext):
+        self.app_ctx = app_ctx
+        super().__init__(server_address, GSIRequestHandler)
+
+
+class GSIRequestHandler(BaseHTTPRequestHandler):
+    server_version = f"GSI-Step0A/{__version__}"
+    protocol_version = "HTTP/1.1"
+
+    # quiet request logging unless explicitly requested
+    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+        if os.environ.get("GSI_HTTP_LOG") == "1":
+            super().log_message(fmt, *args)
+
+    @property
+    def ctx(self) -> AppContext:
+        return self.server.app_ctx  # type: ignore[attr-defined]
+
+    # ---- low-level response helpers ------------------------------------
+    def _send(self, status: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None, cache: str = "no-store") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        if content_type.startswith("text/html"):
+            self.send_header("Content-Security-Policy", CSP)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+    def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self._send(status, body, "application/json; charset=utf-8", extra_headers)
+
+    def _send_error_json(self, status: int, message: str, **extra: Any) -> None:
+        payload = {"ok": False, "error": message, "status": int(status)}
+        payload.update(extra)
+        try:
+            self._send_json(status, payload)
+        except Exception:  # noqa: BLE001
+            self._send(status, message.encode("utf-8"), "text/plain; charset=utf-8")
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---- common dispatch ------------------------------------------------
+    def do_GET(self) -> None:  # noqa: N802
+        self._dispatch(head=False)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._dispatch(head=True)
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "read-only prototype: POST is not supported")
+
+    def _dispatch(self, head: bool) -> None:
+        try:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            if path in STATIC_FILES:
+                self._serve_static(path)
+            elif path.startswith("/configs/"):
+                self._serve_config(path)
+            elif path == "/api/health":
+                self._handle_health()
+            elif path == "/api/dashboard":
+                self._handle_dashboard(query)
+            elif path == "/api/history":
+                self._handle_history(query)
+            elif path == "/api/snapshot":
+                self._handle_snapshot(query)
+            elif path == "/api/evidence":
+                self._handle_evidence(query)
+            elif path == "/api/export":
+                self._handle_export(query)
+            elif path == "/api/context":
+                self._handle_context(query)
+            elif path == "/api/sources":
+                self._handle_sources()
+            elif path == "/api/config":
+                self._handle_config()
+            elif path == "/api/meta":
+                self._handle_meta()
+            elif path == "/favicon.ico":
+                self._send(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
+            elif path.startswith("/api/"):
+                self._send_error_json(HTTPStatus.NOT_FOUND, f"unknown API endpoint: {path}")
+            else:
+                self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain; charset=utf-8")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---- connection helper ---------------------------------------------
+    def _open_db(self):
+        return db.connect(self.ctx.paths["db"], mode=self.ctx.mode)
+
+    # ---- static/config --------------------------------------------------
+    def _serve_static(self, route: str) -> None:
+        filename, content_type = STATIC_FILES[route]
+        path = self.ctx.web_dir / filename
+        if not path.is_file():
+            self._send_error_json(HTTPStatus.NOT_FOUND, f"static file missing: {filename}")
+            return
+        body = path.read_bytes()
+        self._send(HTTPStatus.OK, body, content_type, cache="no-cache")
+
+    def _serve_config(self, path: str) -> None:
+        name = path[len("/configs/"):]
+        allowed = {cfg["_source_file"] for cfg in self.ctx.configs}
+        if name not in allowed:
+            self._send(HTTPStatus.NOT_FOUND, b"Unknown config", "text/plain; charset=utf-8")
+            return
+        cfg_path = self.ctx.root / "configs" / name
+        body = cfg_path.read_bytes()
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", cache="no-cache")
+
+    # ---- API ------------------------------------------------------------
+    def _handle_health(self) -> None:
+        conn = self._open_db()
+        try:
+            summary = db.database_summary(conn)
+        finally:
+            conn.close()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "app": APP_NAME,
+                "version": __version__,
+                "mode": db.data_mode_for(self.ctx.mode),
+                "simulated": self.ctx.mode == db.MODE_SIMULATED,
+                "time_utc": format_utc(now_utc()),
+                "database": summary,
+                "configs": [
+                    {"config_id": c["config_id"], "model_id": c["model_id"], "version": c["model_version"],
+                     "config_sha256": c["_sha256"]}
+                    for c in self.ctx.configs
+                ],
+            },
+        )
+
+    def _handle_dashboard(self, query: dict[str, list[str]]) -> None:
+        conn = self._open_db()
+        try:
+            payload = build_dashboard(
+                conn, self.ctx.configs, self.ctx.mode, now=now_utc(), context_fetchers=self.ctx.context_fetchers
+            )
+            self._send_json(HTTPStatus.OK, payload)
+        finally:
+            conn.close()
+
+    def _history_filtered(self, conn, query: dict[str, list[str]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        now_dt = now_utc()
+        resolve_outcomes(conn, self.ctx.configs, now=now_dt)
+        rows = build_history_rows(conn, self.ctx.configs, now=now_dt)
+        model = (query.get("model") or ["all"])[0] or "all"
+        valid_ids = {c["config_id"] for c in self.ctx.configs}
+        if model != "all" and model not in valid_ids:
+            raise ValueError(f"unknown model filter: {model}")
+        status = ((query.get("status") or ["all"])[0] or "all").lower()
+        if status not in ("all", "scored", "suppressed"):
+            raise ValueError(f"unknown status filter: {status}")
+        session = ((query.get("session") or ["all"])[0] or "all").lower()
+        if model != "all":
+            rows = [r for r in rows if r["config_id"] == model]
+        counts = {
+            "all": len(rows),
+            "scored": sum(1 for r in rows if r["evaluation_status"] == "SCORED"),
+            "suppressed": sum(1 for r in rows if r["evaluation_status"] == "SUPPRESSED"),
+        }
+        if status != "all":
+            want = "SCORED" if status == "scored" else "SUPPRESSED"
+            rows = [r for r in rows if r["evaluation_status"] == want]
+        if session != "all":
+            rows = [r for r in rows if r["session"] == session]
+        filters = {"model": model, "status": status, "session": session}
+        return rows, {"counts": counts, "filters": filters, "now": now_dt}
+
+    def _handle_history(self, query: dict[str, list[str]]) -> None:
+        conn = self._open_db()
+        try:
+            try:
+                rows, meta = self._history_filtered(conn, query)
+            except ValueError as exc:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            try:
+                page = max(1, int((query.get("page") or ["1"])[0]))
+                page_size = int((query.get("page_size") or ["25"])[0])
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "page and page_size must be integers")
+                return
+            page_size = max(1, min(200, page_size))
+            total = len(rows)
+            total_pages = max(1, math.ceil(total / page_size)) if total else 1
+            page = min(page, total_pages)
+            start = (page - 1) * page_size
+            page_rows = rows[start:start + page_size]
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "schema_version": "gsi.history/0.1",
+                    "generated_at": format_utc(meta["now"]),
+                    "mode": db.data_mode_for(self.ctx.mode),
+                    "simulated": self.ctx.mode == db.MODE_SIMULATED,
+                    "total": total,
+                    "page": page,
+                    "page_size": page_size,
+                    "total_pages": total_pages,
+                    "counts": meta["counts"],
+                    "filters": meta["filters"],
+                    "horizons": [15, 30, 60],
+                    "rows": page_rows,
+                },
+            )
+        finally:
+            conn.close()
+
+    def _handle_snapshot(self, query: dict[str, list[str]]) -> None:
+        try:
+            cycle_id = int((query.get("cycle_id") or [""])[0])
+        except ValueError:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "cycle_id must be an integer")
+            return
+        config_id = (query.get("config_id") or [""])[0]
+        conn = self._open_db()
+        try:
+            snap = get_snapshot_detail(conn, self.ctx.configs, cycle_id, config_id, self.ctx.mode, now=now_utc())
+            if snap is None:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "snapshot not found")
+                return
+            # Include outcome rows as a list too.
+            outcomes = snap.get("outcomes") or {}
+            snap["outcomes_list"] = [outcomes[k] for k in sorted(outcomes, key=lambda x: int(x))]
+            self._send_json(HTTPStatus.OK, snap)
+        finally:
+            conn.close()
+
+    def _handle_evidence(self, query: dict[str, list[str]]) -> None:
+        conn = self._open_db()
+        try:
+            evidence = compute_evidence(conn, self.ctx.configs, now=now_utc(), resolve=True)
+            self._send_json(HTTPStatus.OK, evidence)
+        finally:
+            conn.close()
+
+    def _handle_export(self, query: dict[str, list[str]]) -> None:
+        dataset = (query.get("dataset") or ["history"])[0].lower()
+        fmt = (query.get("format") or ["json"])[0].lower()
+        if dataset not in ("history", "latest", "evidence", "context"):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "dataset must be history, latest, evidence or context")
+            return
+        if fmt not in ("csv", "json"):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "format must be csv or json")
+            return
+        if fmt == "csv" and dataset != "history":
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "CSV export is available for dataset=history only")
+            return
+        conn = self._open_db()
+        try:
+            now_dt = now_utc()
+            stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
+            mode_lower = self.ctx.mode.lower()
+            model = (query.get("model") or ["all"])[0] or "all"
+            if dataset == "history":
+                try:
+                    rows, meta = self._history_filtered(conn, query)
+                except ValueError as exc:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+                    return
+                filename = f"gsi-history-{mode_lower}-{stamp}.{fmt}"
+                if fmt == "csv":
+                    body = rows_to_csv(rows).encode("utf-8")
+                    ctype = "text/csv; charset=utf-8"
+                else:
+                    payload = history_json_payload(rows, self.ctx.mode, now_dt, self.ctx.configs)
+                    payload["filters"] = meta["filters"]
+                    body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+                    ctype = "application/json; charset=utf-8"
+            elif dataset == "latest":
+                payload = build_dashboard(
+                    conn, self.ctx.configs, self.ctx.mode, now=now_dt, context_fetchers=self.ctx.context_fetchers
+                )
+                filename = f"gsi-dashboard-{mode_lower}-{stamp}.json"
+                body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+                ctype = "application/json; charset=utf-8"
+            elif dataset == "evidence":
+                payload = compute_evidence(conn, self.ctx.configs, now=now_dt, resolve=True)
+                filename = f"gsi-evidence-{mode_lower}-{stamp}.json"
+                body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+                ctype = "application/json; charset=utf-8"
+            else:  # context
+                payload = {
+                    "generated_at": format_utc(now_dt),
+                    "mode": db.data_mode_for(self.ctx.mode),
+                    "simulated": self.ctx.mode == db.MODE_SIMULATED,
+                    "context": get_context(conn, now=now_dt, fetchers=self.ctx.context_fetchers),
+                }
+                filename = f"gsi-context-{mode_lower}-{stamp}.json"
+                body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+                ctype = "application/json; charset=utf-8"
+            self._send(
+                HTTPStatus.OK, body, ctype,
+                extra_headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        finally:
+            conn.close()
+
+    def _handle_context(self, query: dict[str, list[str]]) -> None:
+        refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+        conn = self._open_db()
+        try:
+            payload = get_context(conn, now=now_utc(), refresh=refresh, fetchers=self.ctx.context_fetchers)
+            if refresh:
+                conn.commit()
+            self._send_json(HTTPStatus.OK, payload)
+        finally:
+            conn.close()
+
+    def _handle_sources(self) -> None:
+        excluded = None
+        for cfg in self.ctx.configs:
+            if cfg.get("excluded_factors"):
+                excluded = cfg["excluded_factors"]
+                break
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "mode": db.data_mode_for(self.ctx.mode),
+                "sources": SOURCE_REGISTER,
+                "excluded_factors": excluded,
+                "limitations": LIMITATIONS,
+            },
+        )
+
+    def _handle_config(self) -> None:
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "mode": db.data_mode_for(self.ctx.mode),
+                "models": [public_config(cfg) for cfg in self.ctx.configs],
+                "synthetic_usd_disclosure": "Synthetic USD basket — not official ICE DXY.",
+                "methodology_document": "specifications/GSI-browser-prototype-methodology.md",
+            },
+        )
+
+    def _handle_meta(self) -> None:
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "app": APP_NAME,
+                "version": __version__,
+                "mode": db.data_mode_for(self.ctx.mode),
+                "simulated": self.ctx.mode == db.MODE_SIMULATED,
+                "time_utc": format_utc(now_utc()),
+                "status_labels": {
+                    "LIVE": "Latest real observation, fresh within the 90-second limit, all required inputs passing.",
+                    "DELAYED": "Known-lag daily reference input (Frankfurter/ECB); context only, never in the live score.",
+                    "HISTORICAL": "Stored older observation or prior-day official daily context; not a live reading.",
+                    "STALE": "Real source but freshness/skew check failed or latest evaluation is older than 90s; score not shown as live.",
+                    "UNAVAILABLE": "Required history, baseline or input is missing; score suppressed rather than imputed.",
+                    "SIMULATED": "Synthetic demonstration data in an isolated database; never real market observations.",
+                },
+            },
+        )
+
+
+def create_server(
+    root: Path,
+    mode: str,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    context_fetchers=None,
+) -> GSIServer:
+    root = Path(root)
+    configs = load_configs(root / "configs")
+    paths = db.paths_for_mode(root, mode)
+    # Validates/initializes the DB and enforces its mode label.
+    conn = db.connect(paths["db"], mode=mode)
+    conn.close()
+    ctx = AppContext(root, mode, configs, context_fetchers=context_fetchers)
+    return GSIServer((host, int(port)), ctx)
