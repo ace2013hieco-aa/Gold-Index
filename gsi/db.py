@@ -212,6 +212,71 @@ class ModeMismatchError(RuntimeError):
     pass
 
 
+class ConfigIdentityError(RuntimeError):
+    """Raised when a config_id is reused with a different effective config hash."""
+
+
+def config_identity_key(config_id: str) -> str:
+    return f"config_identity:{config_id}"
+
+
+def registered_config_hash(conn: sqlite3.Connection, config_id: str) -> str | None:
+    return get_meta(conn, config_identity_key(config_id))
+
+
+def register_config_identity(conn: sqlite3.Connection, config_id: str, config_sha256: str) -> str:
+    """Register the first effective hash for a config_id, or verify it matches.
+
+    Same config_id with a different SHA-256 is rejected so historical snapshots
+    and outcomes for that identity cannot be silently replaced.
+    """
+    if not isinstance(config_id, str) or not config_id:
+        raise ConfigIdentityError("config_id is required")
+    if not isinstance(config_sha256, str) or len(config_sha256) != 64:
+        raise ConfigIdentityError(f"config_sha256 must be a 64-char hex digest for {config_id}")
+    key = config_identity_key(config_id)
+    existing = get_meta(conn, key)
+    if existing is None:
+        # Prefer an already-stored snapshot hash if present (databases created
+        # before this guard) so the first registered identity matches history.
+        snap_hashes = {
+            row["config_sha256"]
+            for row in conn.execute(
+                "SELECT DISTINCT config_sha256 FROM snapshots WHERE config_id = ?",
+                (config_id,),
+            ).fetchall()
+        }
+        if len(snap_hashes) > 1:
+            raise ConfigIdentityError(
+                f"config_id {config_id} already has multiple snapshot hashes "
+                f"{sorted(snap_hashes)}; refuse to register a single identity"
+            )
+        if len(snap_hashes) == 1:
+            stored = next(iter(snap_hashes))
+            if stored != config_sha256:
+                raise ConfigIdentityError(
+                    f"config_id {config_id} is bound to hash {stored} by existing "
+                    f"snapshots; refusing different hash {config_sha256}. "
+                    "Bump model_version / config_id for parameter changes."
+                )
+            set_meta(conn, key, stored)
+            return stored
+        set_meta(conn, key, config_sha256)
+        return config_sha256
+    if existing != config_sha256:
+        raise ConfigIdentityError(
+            f"config_id {config_id} is immutable: registered hash {existing}, "
+            f"got {config_sha256}. Create a new model_version and config_id "
+            "whenever any effective parameter changes."
+        )
+    return existing
+
+
+def assert_configs_identity(conn: sqlite3.Connection, configs: Iterable[dict[str, Any]]) -> None:
+    for cfg in configs:
+        register_config_identity(conn, cfg["config_id"], cfg["_sha256"])
+
+
 def paths_for_mode(root: Path, mode: str) -> dict[str, Path]:
     if mode not in (MODE_LIVE, MODE_SIMULATED):
         raise ValueError(f"unknown mode: {mode!r}")
@@ -389,17 +454,26 @@ def _snapshot_rows_digest(rows: list[tuple[Any, ...]]) -> str:
 def persist_snapshots(conn: sqlite3.Connection, snapshots: Iterable[dict[str, Any]]) -> dict[str, int]:
     """Persist evaluated snapshots for the config IDs present in snapshots.
 
-    Outcomes for a config are cleared only if its config hash changed. With an
-    unchanged config version and hash, recomputation is deterministic and
-    already-resolved forward outcomes remain valid. In that case only newly
-    arrived snapshots are appended when the stored prefix is byte-identical to
-    the new evaluation; changed/rewritten/backfilled history triggers a full
-    replacement for that config.
+    Each config_id has an immutable effective hash. A different hash for the
+    same config_id is rejected before any historical snapshots or outcomes are
+    modified. With an unchanged identity, recomputation is deterministic and
+    already-resolved forward outcomes remain valid. Only newly arrived
+    snapshots are appended when the stored prefix is byte-identical to the new
+    evaluation; changed/rewritten/backfilled history triggers a full
+    replacement for that config (same hash only).
     """
     snaps = list(snapshots)
     by_config: dict[str, list[dict[str, Any]]] = {}
     for snap in snaps:
         by_config.setdefault(snap["config_id"], []).append(snap)
+    # Reject identity conflicts before deleting anything.
+    for config_id, items in by_config.items():
+        hashes = {item["config_sha256"] for item in items}
+        if len(hashes) != 1:
+            raise ConfigIdentityError(
+                f"persist_snapshots received multiple hashes for {config_id}: {sorted(hashes)}"
+            )
+        register_config_identity(conn, config_id, items[0]["config_sha256"])
     inserted = 0
     cleared_outcomes = 0
     snapshots_changed = False
@@ -474,11 +548,12 @@ def persist_snapshots(conn: sqlite3.Connection, snapshots: Iterable[dict[str, An
                         cleared_outcomes += cur.rowcount
                         outcomes_changed = True
         else:
-            if old_hashes:
-                cur = conn.execute("DELETE FROM outcomes WHERE config_id = ?", (config_id,))
-                if cur.rowcount:
-                    cleared_outcomes += cur.rowcount
-                    outcomes_changed = True
+            # Identity guard above rejects hash changes; reaching here with
+            # non-empty old_hashes that differ from new_hash is a programming error.
+            if old_hashes and old_hashes != {new_hash}:
+                raise ConfigIdentityError(
+                    f"internal error: config_id {config_id} hash mismatch slipped past identity guard"
+                )
             snapshots_changed = snapshots_changed or bool(old_hashes or rows)
         if replace:
             conn.execute("DELETE FROM snapshots WHERE config_id = ?", (config_id,))

@@ -181,12 +181,15 @@ class TestRawCycleStorage(unittest.TestCase):
         res2 = db.persist_snapshots(self.conn, snaps)
         self.assertEqual(res2["outcomes_cleared"], 0)
         self.assertEqual(len(db.load_outcomes(self.conn, [CID_COMP])), 1)
-        # New hash: snapshots replaced and outcomes for that config cleared.
+        # Same config_id with a different effective hash must be rejected before
+        # any historical snapshots or outcomes are overwritten.
         snaps_new = [self._snapshot(ida, format_utc(T0), sha="b" * 64)]
-        res3 = db.persist_snapshots(self.conn, snaps_new)
-        self.assertEqual(res3, {"snapshots_written": 1, "outcomes_cleared": 1})
-        self.assertEqual(len(db.load_snapshots(self.conn, [CID_COMP])), 1)
-        self.assertEqual(db.load_outcomes(self.conn, [CID_COMP]), [])
+        with self.assertRaises(db.ConfigIdentityError) as ctx:
+            db.persist_snapshots(self.conn, snaps_new)
+        self.assertIn("immutable", str(ctx.exception))
+        self.assertEqual(len(db.load_snapshots(self.conn, [CID_COMP])), 2)
+        self.assertEqual(len(db.load_outcomes(self.conn, [CID_COMP])), 1)
+        self.assertEqual(db.registered_config_hash(self.conn, CID_COMP), "a" * 64)
 
     def test_persist_snapshots_appends_new_cycles_and_refreshes_changed_prefix(self):
         cycles = make_cycles(3, start=T0, vary=True)

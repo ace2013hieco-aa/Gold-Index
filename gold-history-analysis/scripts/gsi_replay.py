@@ -146,7 +146,18 @@ def eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code):
     return {"raw": raw_arr, "smooth": sm_arr, "evaluated": evaluated, "reason": reason}
 
 
-def main() -> None:
+def main_and_return_payload(root: Path) -> dict:
+    import sys as _sys
+    import json as _json
+    _sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import common
+    common.ROOT = root
+    common.OUT = root / "out"
+    common.TABLES = common.OUT / "tables"
+    common.TABLES.mkdir(parents=True, exist_ok=True)
+    meta = _json.loads((common.OUT / "dataset_meta.json").read_text(encoding="utf-8"))
+    common.GRID_START = int(meta["grid_start_epoch"])
+    common.N_GRID = int(meta["grid_slots"])
     t0 = time.perf_counter()
     close, filled, seg, prefix, filled_idx, seg_ranges = load_grid()
     n = len(filled)
@@ -159,6 +170,10 @@ def main() -> None:
     c = len(filled_idx)
     idx_arr = array("i", filled_idx)
     ts_arr = array("d", (GRID_START + i * 30 for i in filled_idx))
+    # Effective observation time: a 30-second slot labeled at its start covers
+    # [start, start + 30s) and is only complete at start + 30s. A signal derived
+    # from that slot should never be usable before start + 30s.
+    obs_arr = array("d", (GRID_START + i * 30 + 30 for i in filled_idx))
     sess_arr = bytearray(c)
     day_arr = array("i", [0]) * c
     for ci, i in enumerate(filled_idx):
@@ -178,18 +193,25 @@ def main() -> None:
         modes[mode] = eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code)
         ev = modes[mode]["evaluated"]
         print(f"{mode}: evaluated={sum(ev)}/{c} ({sum(ev)/c*100:.2f}%) in {time.perf_counter()-t2:.1f}s")
-    payload = {
+        payload = {
         "c": c,
         "idx": idx_arr,
         "ts": ts_arr,
+        "obs": obs_arr,
         "sess": sess_arr,
         "day": day_arr,
         "modes": modes,
     }
+    return payload
+
+
+def main() -> None:
+    payload = main_and_return_payload(Path(__file__).resolve().parent.parent)
     with (OUT / "gsi_replay.pkl").open("wb") as fh:
         pickle.dump(payload, fh, protocol=4)
-    print(f"saved {OUT/'gsi_replay.pkl'} total {time.perf_counter()-t0:.1f}s")
+    print(f"saved {OUT/'gsi_replay.pkl'}")
 
 
 if __name__ == "__main__":
     main()
+

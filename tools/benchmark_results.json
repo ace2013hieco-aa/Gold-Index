@@ -1,0 +1,49 @@
+{
+  "methodology": "Synthetic microbenchmark on a temporary SQLite store. No live disk activity measured.",
+  "synthetic": true,
+  "dataset_note": "One fake gold endpoint per cycle, 30-second cadence, 288 cycles/day, deterministic prices.",
+  "cases": [
+    {
+      "case": "1_day",
+      "days": 1,
+      "cycles_per_day": 288,
+      "total_cycles": 288,
+      "inserted_cycles": 288,
+      "configs": 1,
+      "insert_and_rebuild_seconds": 0.0292,
+      "sync_seconds": 0.0709,
+      "archives_scanned": 1,
+      "archives_skipped": 0,
+      "archives_written": 1,
+      "bytes_written_estimate": 405891
+    },
+    {
+      "case": "7_days",
+      "days": 7,
+      "cycles_per_day": 288,
+      "total_cycles": 2016,
+      "inserted_cycles": 2016,
+      "configs": 1,
+      "insert_and_rebuild_seconds": 0.1374,
+      "sync_seconds": 0.415,
+      "archives_scanned": 7,
+      "archives_skipped": 0,
+      "archives_written": 6,
+      "bytes_written_estimate": 2761201
+    },
+    {
+      "case": "30_days",
+      "days": 30,
+      "cycles_per_day": 288,
+      "total_cycles": 8640,
+      "inserted_cycles": 8640,
+      "configs": 1,
+      "insert_and_rebuild_seconds": 0.6355,
+      "sync_seconds": 2.0686,
+      "archives_scanned": 30,
+      "archives_skipped": 0,
+      "archives_written": 23,
+      "bytes_written_estimate": 11800799
+    }
+  ]
+}

@@ -238,6 +238,13 @@ def describe(values: list[float], bps: bool = True) -> dict:
 
 
 def wilson_ci(hits: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    """Wilson binomial interval for ONE independent Bernoulli trial set.
+
+    This is a DESCRIPTIVE interval for a single set of independent trials. It is
+    NOT a valid inferential confidence interval for overlapping GSI directional
+    observations, because adjacent snapshots share price history and are serially
+    dependent. See the MAJOR 8 notes in reports/2026-12-25-ma8-statistics.md.
+    """
     if n <= 0:
         return (float("nan"), float("nan"))
     p = hits / n
@@ -245,6 +252,106 @@ def wilson_ci(hits: int, n: int, z: float = 1.959963984540054) -> tuple[float, f
     centre = (p + z * z / (2 * n)) / den
     half = z * math.sqrt((p * (1 - p) + z * z / (4 * n)) / n) / den
     return (centre - half, centre + half)
+
+
+def wilson_ci_overlapping_invalid_note() -> str:
+    return (
+        "Wilson intervals in gsi_evidence.py are kept as descriptive bands only. "
+        "They are NOT inferential confidence intervals for overlapping directional "
+        "hits because adjacent snapshots are serially dependent. For a defended "
+        "resampling approach, see block_bootstrap_hit_interval in this module and "
+        "the MAJOR 8 report."
+    )
+
+
+def block_bootstrap_hit_interval(
+    hits: list[int],
+    trials: list[int],
+    block_length: int,
+    reps: int = 2000,
+    seed: int = 20261225,
+) -> dict[str, Any]:
+    """Block-bootstrap CI for a hit RATE under serial dependence.
+
+    Resampling unit: blocks of consecutive observations of length ``block_length``
+    (in observation index units, not seconds). We sample blocks with replacement
+    until we reach at least ``len(hits)`` observations, then truncate to that
+    length. This preserves within-block dependence and breaks dependence across
+    block boundaries.
+
+    ``hits`` and ``trials`` are aligned 0/1-hit and 0/1-trial indicators per
+    observation index. The returned rate is hits/total_trials over the resampled
+    series.
+
+    Limitations: block length is a tuning parameter; the procedure does not
+    guarantee coverage under unknown dependence; treat the interval as an
+    exploratory sensitivity check, not a significance certificate.
+    """
+    import random
+    n = len(hits)
+    if n == 0 or reps <= 0:
+        return {
+            "block_length": block_length,
+            "reps": reps,
+            "seed": seed,
+            "mean_rate": float("nan"),
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "observed_rate": float("nan"),
+            "n": n,
+        }
+    rng = random.Random(seed)
+    total_trials = sum(trials)
+    if total_trials == 0:
+        return {
+            "block_length": block_length,
+            "reps": reps,
+            "seed": seed,
+            "mean_rate": float("nan"),
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "observed_rate": float("nan"),
+            "n": n,
+        }
+    observed_rate = sum(hits) / total_trials
+    sample_size = n
+    reps_rates: list[float] = []
+    block_starts = list(range(0, n - block_length + 1))
+    if not block_starts:
+        block_starts = [0]
+    for _ in range(reps):
+        resampled_hits = 0
+        resampled_trials = 0
+        collected = 0
+        while collected < sample_size:
+            start = rng.choice(block_starts)
+            for k in range(block_length):
+                i = start + k
+                if i >= n:
+                    break
+                resampled_hits += hits[i]
+                resampled_trials += trials[i]
+                collected += 1
+                if collected >= sample_size:
+                    break
+        rate = (resampled_hits / resampled_trials) if resampled_trials > 0 else float("nan")
+        reps_rates.append(rate)
+    reps_rates.sort()
+    mean_rate = sum(reps_rates) / len(reps_rates)
+    lo = reps_rates[int((0.025 * (len(reps_rates) - 1)))] if reps_rates else float("nan")
+    hi = reps_rates[int((0.975 * (len(reps_rates) - 1)))] if reps_rates else float("nan")
+    return {
+        "block_length": block_length,
+        "reps": reps,
+        "seed": seed,
+        "mean_rate": round(mean_rate, 6),
+        "ci_low": round(lo, 6),
+        "ci_high": round(hi, 6),
+        "observed_rate": round(observed_rate, 6),
+        "n": n,
+        "total_trials": total_trials,
+        "resampled_total_trials": sum(1 for r in reps_rates if r == r),
+    }
 
 
 def pearson(xs: list[float], ys: list[float]) -> float | None:

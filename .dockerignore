@@ -8,3 +8,7 @@ __pycache__
 *.pyc
 *.pyo
 *.zip
+# Generated live/simulated research archives must never enter the image.
+# The committed format sample under data/sample/ remains available via COPY.
+data/daily/
+data/simulated/daily/

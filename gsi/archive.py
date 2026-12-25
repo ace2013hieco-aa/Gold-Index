@@ -26,6 +26,9 @@ import math
 import os
 import re
 import shutil
+import sys
+import time
+import uuid
 import zipfile
 from datetime import date as date_cls, datetime, timedelta, timezone
 from pathlib import Path
@@ -114,7 +117,68 @@ def archive_paths(root: Path, mode: str) -> dict[str, Path]:
         "audit_dir": base / "_audit",
         "audit_log": base / "_audit" / "audit.jsonl",
         "revisions": base / "_revisions",
+        "preserved": base / "_preserved",
+        "locks": base / "_locks",
     }
+
+
+class _ArchiveDayLock:
+    """Cross-process exclusive lock for one mode/date archive writer."""
+
+    def __init__(self, lock_path: Path):
+        self.lock_path = Path(lock_path)
+        self._fh: Any = None
+
+    def __enter__(self) -> "_ArchiveDayLock":
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = open(self.lock_path, "a+b")
+        if self._fh.tell() == 0:
+            self._fh.write(b"0")
+            self._fh.flush()
+        self._fh.seek(0)
+        deadline = time.monotonic() + 120.0
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    self._fh.close()
+                    self._fh = None
+                    raise TimeoutError(f"timed out waiting for archive lock {self.lock_path}")
+                time.sleep(0.05)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._fh is not None:
+            try:
+                self._fh.seek(0)
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                self._fh.close()
+            except OSError:
+                pass
+            self._fh = None
+
+
+def _day_lock(paths: dict[str, Path], archive_date: str) -> _ArchiveDayLock:
+    return _ArchiveDayLock(paths["locks"] / f"{validate_date(archive_date)}.lock")
 
 
 def archive_day_dir(root: Path, mode: str, archive_date: str) -> Path:
@@ -224,19 +288,33 @@ def _load_jsonl_file(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def verify_archive(day_dir: Path, expected_date: str | None = None) -> dict[str, Any]:
+def verify_archive(
+    day_dir: Path,
+    expected_date: str | None = None,
+    expected_mode: str | None = None,
+) -> dict[str, Any]:
     """Verify one archive folder against its checksums, manifest and counts.
 
-    Read-only. Never repairs or rewrites anything.
+    When ``expected_mode`` is ``live`` or ``simulated``, the manifest mode flags
+    and record-level ``data_mode`` / ``simulated`` fields must match. Read-only.
+    Never repairs or rewrites anything.
     """
     day_dir = Path(day_dir)
     errors: list[str] = []
     manifest: dict[str, Any] | None = None
+    expected_data_mode: str | None = None
+    expected_simulated: bool | None = None
+    if expected_mode is not None:
+        if expected_mode not in (db.MODE_LIVE, db.MODE_SIMULATED):
+            raise ValueError(f"unknown mode: {expected_mode!r}")
+        expected_data_mode = db.data_mode_for(expected_mode)
+        expected_simulated = expected_mode == db.MODE_SIMULATED
     result: dict[str, Any] = {
         "ok": False,
         "errors": errors,
         "lifecycle_status": LIFECYCLE_INTEGRITY_ERROR,
         "archive_date": expected_date or day_dir.name,
+        "expected_mode": expected_data_mode,
         "manifest": None,
         "checked_files": [],
     }
@@ -312,6 +390,16 @@ def verify_archive(day_dir: Path, expected_date: str | None = None) -> dict[str,
             errors.append(f"manifest lifecycle_status invalid: {manifest.get('lifecycle_status')!r}")
         if manifest.get("lifecycle_status") == LIFECYCLE_FINALIZED and not manifest.get("finalized_utc"):
             errors.append("FINALIZED manifest lacks finalized_utc")
+        if expected_data_mode is not None:
+            if manifest.get("mode") != expected_data_mode:
+                errors.append(
+                    f"manifest mode {manifest.get('mode')!r} does not match expected {expected_data_mode!r}"
+                )
+            if bool(manifest.get("simulated")) != bool(expected_simulated):
+                errors.append(
+                    f"manifest simulated={manifest.get('simulated')!r} does not match expected "
+                    f"{expected_simulated!r}"
+                )
         files = manifest.get("files")
         if isinstance(files, list):
             by_name = {f.get("file"): f for f in files if isinstance(f, dict)}
@@ -360,8 +448,45 @@ def verify_archive(day_dir: Path, expected_date: str | None = None) -> dict[str,
                 cfg_doc = json.loads((day_dir / CONFIG_FILE).read_text(encoding="utf-8"))
                 if not isinstance(cfg_doc, dict) or not isinstance(cfg_doc.get("models"), list):
                     errors.append(f"{CONFIG_FILE} lacks a models list")
+                elif expected_data_mode is not None:
+                    if cfg_doc.get("mode") != expected_data_mode:
+                        errors.append(
+                            f"{CONFIG_FILE} mode {cfg_doc.get('mode')!r} does not match "
+                            f"expected {expected_data_mode!r}"
+                        )
+                    if bool(cfg_doc.get("simulated")) != bool(expected_simulated):
+                        errors.append(
+                            f"{CONFIG_FILE} simulated={cfg_doc.get('simulated')!r} does not match "
+                            f"expected {expected_simulated!r}"
+                        )
             except (OSError, json.JSONDecodeError) as exc:
                 errors.append(f"cannot parse {CONFIG_FILE}: {exc}")
+        if expected_data_mode is not None and not errors:
+            for name in JSONL_FILES:
+                path = day_dir / name
+                if not path.is_file():
+                    continue
+                try:
+                    rows = _load_jsonl_file(path)
+                except (OSError, json.JSONDecodeError) as exc:
+                    errors.append(f"cannot parse {name} for mode check: {exc}")
+                    continue
+                for idx, row in enumerate(rows):
+                    if not isinstance(row, dict):
+                        errors.append(f"{name} record {idx} is not an object")
+                        continue
+                    if row.get("data_mode") != expected_data_mode:
+                        errors.append(
+                            f"{name} record {idx} data_mode {row.get('data_mode')!r} "
+                            f"does not match expected {expected_data_mode!r}"
+                        )
+                        break
+                    if bool(row.get("simulated")) != bool(expected_simulated):
+                        errors.append(
+                            f"{name} record {idx} simulated={row.get('simulated')!r} "
+                            f"does not match expected {expected_simulated!r}"
+                        )
+                        break
     if not errors and manifest is not None:
         result["ok"] = True
         result["lifecycle_status"] = str(manifest.get("lifecycle_status") or LIFECYCLE_PROVISIONAL)
@@ -859,7 +984,7 @@ def _manifest_for(
 
 
 def _write_archive_folder(target_dir: Path, built: dict[str, Any], manifest: dict[str, Any]) -> None:
-    """Atomically write content, manifest and (last) checksums into a folder."""
+    """Write content, manifest and checksums into an empty or staging folder."""
     target_dir.mkdir(parents=True, exist_ok=True)
     for name in CONTENT_FILES:
         _atomic_write(target_dir / name, built["content"][name])
@@ -870,6 +995,103 @@ def _write_archive_folder(target_dir: Path, built: dict[str, Any], manifest: dic
         checksum_lines.append(f"{_sha256_bytes(built['content'][name])}  {name}")
     checksum_lines.append(f"{_sha256_bytes(m_bytes)}  {MANIFEST_FILE}")
     _atomic_write(target_dir / CHECKSUM_FILE, ("\n".join(checksum_lines) + "\n").encode("utf-8"))
+
+
+def _cleanup_orphan_publish_dirs(parent: Path, day_name: str) -> None:
+    """Remove leftover staging/backup dirs from interrupted publications."""
+    prefixes = (f".staging-{day_name}-", f".backup-{day_name}-")
+    if not parent.is_dir():
+        return
+    for child in parent.iterdir():
+        if child.is_dir() and child.name.startswith(prefixes):
+            try:
+                shutil.rmtree(child)
+            except OSError:
+                pass
+
+
+def _publish_archive_folder(target_dir: Path, built: dict[str, Any], manifest: dict[str, Any]) -> None:
+    """Stage a complete archive directory, then publish it via directory rename.
+
+    Individual files are never published into the canonical day folder one by
+    one. A crash during publication leaves either the previous complete folder
+    or a non-canonical staging/backup name — never a mixed-generation day.
+    """
+    target_dir = Path(target_dir)
+    parent = target_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    _cleanup_orphan_publish_dirs(parent, target_dir.name)
+    stamp = uuid.uuid4().hex[:12]
+    staging = parent / f".staging-{target_dir.name}-{stamp}"
+    backup = parent / f".backup-{target_dir.name}-{stamp}"
+    if staging.exists():
+        shutil.rmtree(staging)
+    if backup.exists():
+        shutil.rmtree(backup)
+    try:
+        _write_archive_folder(staging, built, manifest)
+        ver = verify_archive(
+            staging,
+            expected_date=str(manifest.get("archive_date") or target_dir.name),
+            expected_mode=db.MODE_SIMULATED if built.get("simulated") else db.MODE_LIVE,
+        )
+        if not ver["ok"]:
+            raise ArchiveIntegrityError(
+                f"staged archive failed verification before publish: {target_dir.name}",
+                {"errors": ver["errors"], "staging": str(staging)},
+            )
+        if target_dir.exists():
+            os.rename(str(target_dir), str(backup))
+        os.rename(str(staging), str(target_dir))
+        if backup.exists():
+            shutil.rmtree(backup)
+    except Exception:
+        if not target_dir.exists() and backup.exists():
+            try:
+                os.rename(str(backup), str(target_dir))
+            except OSError:
+                pass
+        if staging.exists():
+            try:
+                shutil.rmtree(staging)
+            except OSError:
+                pass
+        raise
+
+
+def _preserve_archive_evidence(
+    paths: dict[str, Path],
+    archive_date: str,
+    day_dir: Path,
+    now_dt: datetime,
+    reason: str,
+) -> Path:
+    """Copy an existing day folder into ``_preserved`` for forensic review."""
+    stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
+    dest = paths["preserved"] / archive_date / f"{stamp}-pre-regeneration"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = paths["preserved"] / archive_date / f"{stamp}-pre-regeneration-{n}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(day_dir, dest)
+    note = {
+        "preserved_utc": format_utc(now_dt),
+        "archive_date": archive_date,
+        "reason": reason,
+        "source_dir": str(day_dir),
+        "preserved_dir": str(dest),
+        "files": {
+            p.name: {
+                "bytes": p.stat().st_size,
+                "sha256": _sha256_bytes(p.read_bytes()),
+            }
+            for p in sorted(dest.iterdir())
+            if p.is_file()
+        },
+    }
+    _atomic_write(dest / "preservation_note.json", _json_bytes(note, indent=2))
+    return dest
 
 
 def _manifest_content_hashes(manifest: dict[str, Any]) -> dict[str, str]:
@@ -893,6 +1115,7 @@ def _update_checkpoint(conn, archive_date: str, built: dict[str, Any], now_dt: d
         "record_counts": built["record_counts"],
         "record_ids_sha256": built["record_ids_sha256"],
         "content_sha256": built["content_sha256"],
+        "pending_outcomes": built["pending_outcomes"],
         "last_exported_utc": format_utc(now_dt),
     }
     db.set_meta(conn, f"archive_checkpoint:{archive_date}", json.dumps(checkpoint, sort_keys=True))
@@ -946,7 +1169,7 @@ def _write_revision(
             "calculation_provenance": "RECALCULATED_REVISION",
         },
     )
-    _write_archive_folder(rev_dir, built, manifest)
+    _write_archive_folder(rev_dir, built, manifest)  # new unique path; not a replace
     entry = {
         "ts": now_iso,
         "mode": built["mode"],
@@ -964,6 +1187,33 @@ def _write_revision(
     return {"revision_id": rev_id, "revision_dir": str(rev_dir), "audit": entry}
 
 
+def _day_sqlite_fingerprint(conn, archive_date: str) -> dict[str, Any]:
+    """Cheap DB fingerprint for skipping unchanged day rebuilds."""
+    start = f"{validate_date(archive_date)}T00:00:00.000000Z"
+    end = f"{_date_shift(archive_date, 1)}T00:00:00.000000Z"
+    cycle_row = conn.execute(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS mx FROM raw_cycles "
+        "WHERE completed_at >= ? AND completed_at < ?",
+        (start, end),
+    ).fetchone()
+    snap_row = conn.execute(
+        "SELECT COUNT(*) AS n FROM snapshots WHERE as_of >= ? AND as_of < ?",
+        (start, end),
+    ).fetchone()
+    pending_row = conn.execute(
+        "SELECT COUNT(*) AS n FROM outcomes o "
+        "JOIN snapshots s ON s.cycle_id = o.cycle_id AND s.config_id = o.config_id "
+        "WHERE s.as_of >= ? AND s.as_of < ? AND o.resolution_status = 'PENDING'",
+        (start, end),
+    ).fetchone()
+    return {
+        "cycle_count": int(cycle_row["n"]),
+        "last_cycle_id": int(cycle_row["mx"]),
+        "snapshot_count": int(snap_row["n"]),
+        "pending_outcomes": int(pending_row["n"]),
+    }
+
+
 def sync_day(
     root: Path,
     conn,
@@ -979,8 +1229,70 @@ def sync_day(
     now_dt = parse_utc(now) if now is not None else now_utc()
     paths = archive_paths(root, mode)
     day_dir = paths["base"] / archive_date
-    existing_verify = verify_archive(day_dir, expected_date=archive_date) if day_dir.exists() else None
+    with _day_lock(paths, archive_date):
+        return _sync_day_locked(
+            root, conn, configs, mode, archive_date, now_dt, check_finalized, paths, day_dir
+        )
+
+
+def _sync_day_locked(
+    root: Path,
+    conn,
+    configs: list[dict[str, Any]],
+    mode: str,
+    archive_date: str,
+    now_dt: datetime,
+    check_finalized: bool,
+    paths: dict[str, Path],
+    day_dir: Path,
+) -> dict[str, Any]:
+    existing_verify = (
+        verify_archive(day_dir, expected_date=archive_date, expected_mode=mode)
+        if day_dir.exists()
+        else None
+    )
     existing_manifest = existing_verify.get("manifest") if existing_verify else None
+
+    # Skip expensive rebuild when the committed SQLite fingerprint and the
+    # on-disk archive already match (OPEN/PROVISIONAL days especially).
+    if existing_verify and existing_verify["ok"] and existing_manifest:
+        existing_status = str(existing_manifest.get("lifecycle_status"))
+        if existing_status != LIFECYCLE_FINALIZED:
+            fp = _day_sqlite_fingerprint(conn, archive_date)
+            ck_raw = db.get_meta(conn, f"archive_checkpoint:{archive_date}")
+            ck: dict[str, Any] = {}
+            if ck_raw:
+                try:
+                    parsed = json.loads(ck_raw)
+                    if isinstance(parsed, dict):
+                        ck = parsed
+                except json.JSONDecodeError:
+                    ck = {}
+            desired_guess = _compute_lifecycle(
+                archive_date, configs, now_dt, int(fp["pending_outcomes"])
+            )
+            if (
+                ck.get("last_cycle_id") == fp["last_cycle_id"]
+                and ck.get("pending_outcomes") == fp["pending_outcomes"]
+                and ck.get("record_counts", {}).get(SNAPSHOT_FILE) == fp["snapshot_count"]
+                and existing_status == desired_guess
+                and ck.get("content_sha256")
+                and (existing_manifest.get("checkpoint") or {}).get("content_sha256")
+                == ck.get("content_sha256")
+            ):
+                return {
+                    "archive_date": archive_date,
+                    "archive_dir": str(day_dir),
+                    "status": existing_status,
+                    "changed": False,
+                    "repaired": False,
+                    "wrote": False,
+                    "skipped": "unchanged_fingerprint",
+                    "record_counts": existing_manifest.get("record_counts"),
+                    "finalized_utc": existing_manifest.get("finalized_utc"),
+                    "revision_recorded": False,
+                }
+
     existing_cfg = _read_existing_configuration(day_dir)
     built = build_day_content(
         conn, root, configs, mode, archive_date, now=now_dt, existing_configuration=existing_cfg
@@ -1025,7 +1337,7 @@ def sync_day(
             finalized_utc=now_iso if desired_status == LIFECYCLE_FINALIZED else None,
             lifecycle=desired_status,
         )
-        _write_archive_folder(day_dir, built, manifest)
+        _publish_archive_folder(day_dir, built, manifest)
         entry = {
             "ts": now_iso,
             "mode": built["mode"],
@@ -1101,6 +1413,7 @@ def sync_day(
                 "finalized_utc": existing_manifest.get("finalized_utc"),
             }
         if content_same and existing_status == desired_status:
+            _update_checkpoint(conn, archive_date, built, now_dt, desired_status)
             return {
                 "archive_date": archive_date,
                 "archive_dir": str(day_dir),
@@ -1123,7 +1436,7 @@ def sync_day(
             finalized_utc=finalized_utc,
             lifecycle=desired_status,
         )
-        _write_archive_folder(day_dir, built, manifest)
+        _publish_archive_folder(day_dir, built, manifest)
         if desired_status == LIFECYCLE_FINALIZED and existing_status != LIFECYCLE_FINALIZED:
             _append_audit(paths, {
                 "ts": format_utc(now_dt), "mode": built["mode"], "event": "finalized",
@@ -1151,7 +1464,7 @@ def sync_day(
         finalized_utc=now_iso if desired_status == LIFECYCLE_FINALIZED else None,
         lifecycle=desired_status,
     )
-    _write_archive_folder(day_dir, built, manifest)
+    _publish_archive_folder(day_dir, built, manifest)
     if desired_status == LIFECYCLE_FINALIZED:
         _append_audit(paths, {
             "ts": now_iso, "mode": built["mode"], "event": "finalized",
@@ -1207,7 +1520,7 @@ def sync_archives(
         validate_date(d)
         if not check_finalized and d < today:
             day_dir = archive_day_dir(root, mode, d)
-            ver = verify_archive(day_dir, expected_date=d)
+            ver = verify_archive(day_dir, expected_date=d, expected_mode=mode)
             if ver["ok"] and ver["lifecycle_status"] == LIFECYCLE_FINALIZED:
                 results.append({
                     "archive_date": d, "archive_dir": str(day_dir), "status": LIFECYCLE_FINALIZED,
@@ -1237,60 +1550,101 @@ def regenerate_day(
     mode: str,
     archive_date: str,
     now: datetime | None = None,
-    reason: str = "integrity_error",
+    reason: str = "",
 ) -> dict[str, Any]:
-    """Deterministically rebuild one archive day from SQLite and record an audit entry."""
+    """Rebuild one archive day from SQLite with audited provenance.
+
+    Never overwrites a FINALIZED (or otherwise protected) original in place
+    without first copying its bytes into ``_preserved/``. Publication uses
+    whole-directory staging so a crash cannot leave a mixed-generation day.
+    """
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("regeneration requires an explicit non-empty reason")
+    reason = reason.strip()
     validate_date(archive_date)
     root = Path(root)
     now_dt = parse_utc(now) if now is not None else now_utc()
     paths = archive_paths(root, mode)
     day_dir = paths["base"] / archive_date
-    before = verify_archive(day_dir, expected_date=archive_date) if day_dir.exists() else None
-    existing_manifest = before.get("manifest") if before else None
-    existing_cfg = _read_existing_configuration(day_dir)
-    built = build_day_content(
-        conn, root, configs, mode, archive_date, now=now_dt, existing_configuration=existing_cfg
-    )
-    desired_status = built["lifecycle_status"]
-    now_iso = format_utc(now_dt)
-    previous_checksums_sha256 = (
-        _sha256_bytes((day_dir / CHECKSUM_FILE).read_bytes())
-        if (day_dir / CHECKSUM_FILE).is_file()
-        else None
-    )
-    created = (existing_manifest or {}).get("created_utc") or now_iso
-    finalized = now_iso if desired_status == LIFECYCLE_FINALIZED else None
-    manifest = _manifest_for(
-        built,
-        created_utc=created,
-        updated_utc=now_iso,
-        finalized_utc=finalized,
-        lifecycle=desired_status,
-        extra={"regenerated_utc": now_iso, "regeneration_reason": reason},
-    )
-    _write_archive_folder(day_dir, built, manifest)
-    entry = {
-        "ts": now_iso,
-        "mode": built["mode"],
-        "event": "regenerated",
-        "archive_date": archive_date,
-        "reason": reason,
-        "previous_checksums_sha256": previous_checksums_sha256,
-        "previous_errors": (before or {}).get("errors", [])[:20],
-        "new_content_sha256": built["content_sha256"],
-        "lifecycle_status": desired_status,
-    }
-    _append_audit(paths, entry)
-    _update_checkpoint(conn, archive_date, built, now_dt, desired_status)
-    return {
-        "archive_date": archive_date,
-        "archive_dir": str(day_dir),
-        "status": desired_status,
-        "regenerated": True,
-        "finalized_utc": finalized,
-        "record_counts": built["record_counts"],
-        "audit": entry,
-    }
+    with _day_lock(paths, archive_date):
+        before = (
+            verify_archive(day_dir, expected_date=archive_date, expected_mode=mode)
+            if day_dir.exists()
+            else None
+        )
+        existing_manifest = before.get("manifest") if before else None
+        previous_lifecycle = (existing_manifest or {}).get("lifecycle_status")
+        previous_checksums_sha256 = (
+            _sha256_bytes((day_dir / CHECKSUM_FILE).read_bytes())
+            if day_dir.is_dir() and (day_dir / CHECKSUM_FILE).is_file()
+            else None
+        )
+        preserved_dir: Path | None = None
+        must_preserve = day_dir.is_dir() and (
+            previous_lifecycle == LIFECYCLE_FINALIZED
+            or (before is not None and not before.get("ok"))
+            or (existing_manifest is None and (day_dir / CHECKSUM_FILE).exists())
+        )
+        if must_preserve:
+            preserved_dir = _preserve_archive_evidence(
+                paths, archive_date, day_dir, now_dt, reason
+            )
+        existing_cfg = _read_existing_configuration(day_dir)
+        built = build_day_content(
+            conn, root, configs, mode, archive_date, now=now_dt, existing_configuration=existing_cfg
+        )
+        desired_status = built["lifecycle_status"]
+        now_iso = format_utc(now_dt)
+        created = now_iso
+        if previous_lifecycle != LIFECYCLE_FINALIZED and existing_manifest:
+            created = existing_manifest.get("created_utc") or now_iso
+        finalized = now_iso if desired_status == LIFECYCLE_FINALIZED else None
+        manifest = _manifest_for(
+            built,
+            created_utc=created,
+            updated_utc=now_iso,
+            finalized_utc=finalized,
+            lifecycle=desired_status,
+            extra={
+                "regenerated_utc": now_iso,
+                "regeneration_reason": reason,
+                "calculation_provenance": "REGENERATED_FROM_SQLITE",
+                "preserved_original_dir": str(preserved_dir) if preserved_dir else None,
+                "previous_checksums_sha256": previous_checksums_sha256,
+                "previous_lifecycle_status": previous_lifecycle,
+            },
+        )
+        _publish_archive_folder(day_dir, built, manifest)
+        entry = {
+            "ts": now_iso,
+            "mode": built["mode"],
+            "event": "regenerated",
+            "archive_date": archive_date,
+            "reason": reason,
+            "previous_checksums_sha256": previous_checksums_sha256,
+            "previous_lifecycle_status": previous_lifecycle,
+            "previous_errors": (before or {}).get("errors", [])[:20],
+            "preserved_original_dir": str(preserved_dir) if preserved_dir else None,
+            "new_content_sha256": built["content_sha256"],
+            "lifecycle_status": desired_status,
+        }
+        _append_audit(paths, entry)
+        if desired_status == LIFECYCLE_FINALIZED and previous_lifecycle != LIFECYCLE_FINALIZED:
+            _append_audit(paths, {
+                "ts": now_iso, "mode": built["mode"], "event": "finalized",
+                "archive_date": archive_date, "finalized_utc": finalized,
+            })
+        _update_checkpoint(conn, archive_date, built, now_dt, desired_status)
+        return {
+            "archive_date": archive_date,
+            "archive_dir": str(day_dir),
+            "status": desired_status,
+            "regenerated": True,
+            "finalized_utc": finalized,
+            "record_counts": built["record_counts"],
+            "preserved_original_dir": str(preserved_dir) if preserved_dir else None,
+            "audit": entry,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1310,7 +1664,7 @@ def list_archives(root: Path, mode: str) -> dict[str, Any]:
         for child in sorted(base.iterdir(), reverse=True):
             if not child.is_dir() or child.name.startswith("_") or not _DATE_RE.match(child.name):
                 continue
-            ver = verify_archive(child, expected_date=child.name)
+            ver = verify_archive(child, expected_date=child.name, expected_mode=mode)
             manifest = ver.get("manifest") or {}
             entries.append(
                 {
@@ -1323,8 +1677,12 @@ def list_archives(root: Path, mode: str) -> dict[str, Any]:
                     "created_utc": manifest.get("created_utc"),
                     "updated_utc": manifest.get("updated_utc"),
                     "finalized_utc": manifest.get("finalized_utc"),
-                    "mode": manifest.get("mode", db.data_mode_for(mode)),
-                    "simulated": bool(manifest.get("simulated", mode == db.MODE_SIMULATED)),
+                    # Always report the requested read mode; never relabel a
+                    # rejected wrong-mode archive as the caller's mode.
+                    "mode": db.data_mode_for(mode),
+                    "simulated": mode == db.MODE_SIMULATED,
+                    "manifest_mode": manifest.get("mode"),
+                    "manifest_simulated": manifest.get("simulated"),
                     "record_counts": manifest.get("record_counts", {}),
                     "record_count_total": manifest.get("record_count_total"),
                     "model_config_hashes": manifest.get("model_config_hashes", {}),
@@ -1387,7 +1745,7 @@ def _base_day_payload(root: Path, mode: str, archive_date: str) -> tuple[dict[st
     if not day_dir.is_dir():
         payload["warning"] = f"No archive exists for UTC date {archive_date}."
         return payload, None
-    ver = verify_archive(day_dir, expected_date=archive_date)
+    ver = verify_archive(day_dir, expected_date=archive_date, expected_mode=mode)
     payload["integrity"] = {
         "ok": ver["ok"],
         "errors": ver["errors"],
@@ -1395,13 +1753,19 @@ def _base_day_payload(root: Path, mode: str, archive_date: str) -> tuple[dict[st
     }
     payload["manifest"] = ver.get("manifest") if ver["ok"] else None
     if not ver["ok"]:
-        _set_integrity_error(
-            payload,
-            "Archive integrity verification failed. Corrupted data is not used. "
-            "Regenerate this day from the SQLite store (python run.py archive --regenerate --date "
-            + archive_date + ").",
-            ver["errors"],
+        mode_mismatch = any("does not match expected" in e for e in ver["errors"])
+        warning = (
+            "Archive mode does not match the requested LIVE/SIMULATED view. "
+            "Wrong-mode archives are rejected and never relabelled."
+            if mode_mismatch
+            else (
+                "Archive integrity verification failed. Corrupted data is not used. "
+                "Regenerate this day from the SQLite store (python run.py archive --regenerate --date "
+                + archive_date
+                + " --reason '...')."
+            )
         )
+        _set_integrity_error(payload, warning, ver["errors"])
         return payload, None
     try:
         snapshots = _load_jsonl_file(day_dir / SNAPSHOT_FILE)
@@ -1889,7 +2253,7 @@ def export_day(root: Path, mode: str, archive_date: str, fmt: str) -> tuple[byte
     if fmt == "zip":
         if not day_dir.is_dir():
             raise FileNotFoundError(f"archive not found for {archive_date}")
-        ver = verify_archive(day_dir, expected_date=archive_date)
+        ver = verify_archive(day_dir, expected_date=archive_date, expected_mode=mode)
         if not ver["ok"]:
             raise ArchiveIntegrityError(
                 f"archive integrity verification failed for {archive_date}",

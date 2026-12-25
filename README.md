@@ -265,10 +265,35 @@ docker build -t gsi-step0a:0.1.0 .
 docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime gsi-step0a:0.1.0
 ```
 
-- The image is pinned to `python:3.12.10-slim-bookworm` and runs as the non-root user `10001:10001`; `/app/runtime` and `/app/exports` are created writable for that user. The server runs LIVE mode inside the container, binding `0.0.0.0:8765`; publish the host port on loopback only as shown above (the API is unauthenticated, so do not publish it on untrusted networks).
-- The named volume preserves the accumulated live store and raw cycles across container restarts. Without it, the container starts a fresh warm-up every run. Mount writable volumes for `/app/exports` as well if you need host-visible exports.
-- Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`).
-- Docker is optional; the project runs directly with Python 3.12 alone.
+The image is pinned to `python:3.12.10-slim-bookworm` and runs as the non-root user `10001:10001`; `/app/runtime`, `/app/exports` and `/app/data` are created writable for that user. The server runs LIVE mode inside the container, binding `0.0.0.0:8765`; publish the host port on loopback only as shown above (the API is unauthenticated, so do not publish it on untrusted networks).
+
+The persistent volumes are:
+
+- `/app/runtime` — the live SQLite store (`/app/runtime/live.sqlite3`) and raw poll cycles. Without this volume the container starts a fresh warm-up on every run.
+- `/app/data` — the permanent daily research archives under `/app/data/daily/` (LIVE) and `/app/data/simulated/daily/` (SIMULATED), plus the `_audit/` and `_revisions/` folders. Both `/app/data/daily/` and `/app/data/simulated/daily/` are written by the container and must be on a volume that survives `--rm` recreation.
+
+The full run command mounts both volumes:
+
+```sh
+docker run --rm -p 127.0.0.1:8765:8765 \
+  -v gsi-step0a-runtime:/app/runtime \
+  -v gsi-step0a-data:/app/data \
+  gsi-step0a:0.1.0
+```
+
+If you mount only `/app/runtime`, the database survives but every daily archive the container wrote is lost on recreation. Mount a writable volume at `/app/exports` as well if you need host-visible exports.
+
+The Dockerfile declares both volumes:
+
+```
+VOLUME ["/app/runtime", "/app/data"]
+```
+
+The `.dockerignore` keeps the generated local trees `data/daily/` and `data/simulated/daily/` out of the image, so a built image ships only source and the committed sample archive under `data/sample/`. It does not ship your accumulated research archives.
+
+Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`). Simulated daily archives are written under `/app/data/simulated/daily/` and are preserved by the same `/app/data` volume.
+
+Docker is optional; the project runs directly with Python 3.12 alone. Docker verification (2026-12-25, Docker 29.10.2 on Windows): image builds without error. The simulated command starts, generates the isolated store, reports mode `SIMULATED`, and passes `tools/ui_chart_check.py` (12/12 checks). The default live command starts as user `10001:10001`, serves `/api/health` (mode `LIVE`) and `/api/dashboard`, starts the collector thread and creates `/app/runtime/live.sqlite3` on the mounted volume; the volume kept the database across container restarts. Live network polling inside the container was **not confirmed**: `api.gold-api.com` TLS handshakes timed out from this network during the test (the host Python request timed out at the same time). The Dockerfile was not changed.
 - **Docker verification (2026-12-25, Docker 29.10.2 on Windows):** image builds without error. The simulated command starts, generates the isolated store, reports mode `SIMULATED`, and passes `tools/ui_chart_check.py` (12/12 checks). The default live command starts as user `10001:10001`, serves `/api/health` (mode `LIVE`) and `/api/dashboard`, starts the collector thread and creates `/app/runtime/live.sqlite3` on the mounted volume; the volume kept the database across container restarts. Live network polling inside the container was **not confirmed**: `api.gold-api.com` TLS handshakes timed out from this network during the test (the host Python request timed out at the same time). The Dockerfile was not changed.
 
 ---

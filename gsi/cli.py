@@ -553,8 +553,16 @@ def cmd_archive(args: argparse.Namespace, root: Path, configs: list[dict[str, An
         if args.regenerate:
             if not args.date:
                 raise ValueError("--regenerate requires --date YYYY-MM-DD")
+            if not getattr(args, "reason", None):
+                raise ValueError("--regenerate requires --reason '...' (explicit provenance)")
             payload = archive.regenerate_day(
-                root, conn, configs, mode, archive.validate_date(args.date), now=now_dt
+                root,
+                conn,
+                configs,
+                mode,
+                archive.validate_date(args.date),
+                now=now_dt,
+                reason=args.reason,
             )
             payload["mode"] = _mode_label(mode)
             if args.json:
@@ -742,7 +750,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_sim_flag(p_archive)
     p_archive.add_argument("--date", default=None, help="UTC archive date YYYY-MM-DD (default: all dates in the store)")
     p_archive.add_argument("--verify", action="store_true", help="verify checksums and manifest without writing")
-    p_archive.add_argument("--regenerate", action="store_true", help="rebuild one archive day from SQLite (requires --date; audited)")
+    p_archive.add_argument("--regenerate", action="store_true", help="rebuild one archive day from SQLite (requires --date and --reason; audited)")
+    p_archive.add_argument("--reason", default=None, help="explicit provenance reason required with --regenerate")
     p_archive.add_argument("--now", default=None, help="evaluation cutoff UTC ISO time (default: now)")
     p_archive.add_argument("--json", action="store_true")
     p_archive.set_defaults(func=cmd_archive)

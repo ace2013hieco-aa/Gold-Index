@@ -1,0 +1,125 @@
+{
+  "schema_version": "gsi.historical-input-manifest/0.1",
+  "record_kind": "historical_research_input",
+  "original": {
+    "filename": "XAUUSD_Tick25_All.csv",
+    "original_path": "C:\\XAUUSD_Tick25_All.csv",
+    "present_in_workspace": false,
+    "present_in_current_environment": false,
+    "sha256": null,
+    "file_size_bytes": null,
+    "availability": "not_supplied",
+    "note": "The supplied path C:\\XAUUSD_Tick25_All.csv is a known import path from a prior environment. It is not present in the current workspace. No hash, file size, or checksum is computed or fabricated here."
+  },
+  "inferred_from": {
+    "source": "filename and prior environment access path, not file metadata",
+    "symbol": "XAUUSD (inferred; not verified inside the file)",
+    "recorder": "unknown",
+    "source_license": "unknown",
+    "redistribution_rights": "unknown"
+  },
+  "schema": {
+    "columns": ["OpenTimeUtc", "Open", "High", "Low", "Close", "TickVolume", "Spread"],
+    "column_types": {
+      "OpenTimeUtc": "ISO-8601 UTC timestamp (inferred from values)",
+      "Open": "price",
+      "High": "price",
+      "Low": "price",
+      "Close": "price",
+      "TickVolume": "integer placeholder",
+      "Spread": "float placeholder"
+    },
+    "column_notes": {
+      "TickVolume": "single value 25 on every row in the prior audit; not usable",
+      "Spread": "single value 0.0 on every row in the prior audit; not usable"
+    }
+  },
+  "data_range": {
+    "first_utc": "2025-06-15T23:59:43.576Z",
+    "last_utc": "2026-04-15T02:53:15.107Z",
+    "rows": 1829776,
+    "verified_in_current_workspace": false,
+    "range_source": "prior analysis output; not recomputed here"
+  },
+  "timestamp": {
+    "format": "ISO-8601",
+    "timezone": "UTC (inferred; not established from file metadata)",
+    "naive_local_assumption_approved": false,
+    "policy": "Reject naive timestamps by default. Do not silently assume local time or UTC. Record any approved timezone interpretation and conversion explicitly. Preserve original timestamp values where practical."
+  },
+  "instrument": {
+    "symbol": "XAUUSD",
+    "symbol_confidence": "inferred",
+    "instrument_type": "unknown",
+    "quote_type": "unknown",
+    "venue": "unknown"
+  },
+  "bar_definition": {
+    "source_data": "tick-level rows",
+    "resampled_to": "30-second UTC close grid (last close in slot [t, t+30s))",
+    "effective_observation_time_policy": "slot labeled at bucket start; information complete at bucket start + 30s; signal must not be usable before bucket start + 30s"
+  },
+  "processing": {
+    "scripts": [
+      {
+        "path": "gold-history-analysis/scripts/build_dataset.py",
+        "purpose": "stream raw CSV once, build 30-second close grid and gap metadata",
+        "hash_sha256": null,
+        "version": "research script in this workspace; exact version hash not computed here"
+      },
+      {
+        "path": "gold-history-analysis/scripts/gsi_replay.py",
+        "purpose": "replay GSI gold-momentum baseline on the 30-second grid",
+        "hash_sha256": null,
+        "version": "research script in this workspace; exact version hash not computed here"
+      },
+      {
+        "path": "gold-history-analysis/scripts/gsi_evidence.py",
+        "purpose": "coverage, suppression, boundary, hit-rate, bucket and session evidence",
+        "hash_sha256": null,
+        "version": "research script in this workspace; exact version hash not computed here"
+      },
+      {
+        "path": "gold-history-analysis/scripts/common.py",
+        "purpose": "shared helpers, Wilson CI and block bootstrap",
+        "hash_sha256": null,
+        "version": "research script in this workspace; exact version hash not computed here"
+      }
+    ],
+    "processing_configuration": "gsi-momentum-baseline@0.1.0 rules replicated in research only; not the live engine",
+    "processing_version": "research replica; not an official engine version",
+    "import_processing_date": null,
+    "last_processing_date_in_workspace": null,
+    "recomputed_in_current_workspace": false
+  },
+  "verification_status": "unverified",
+  "unverified_fields": [
+    "original.sha256",
+    "original.file_size_bytes",
+    "original.present_in_current_environment",
+    "schema column types (confirmed only from prior output)",
+    "data_range values (from prior output; not recomputed)",
+    "timestamp.timezone as a verified property of the file",
+    "symbol, recorder, source_license, redistribution_rights",
+    "processing.scripts.*.hash_sha256"
+  ],
+  "recomputation_status": {
+    "original_historical_replay_validated_under_corrected_timestamp_semantics": false,
+    "reason": "original CSV absent; cannot rerun the historical pipeline and evidence from source",
+    "existing_outputs_requiring_recomputation_or_reinterpretation": [
+      "gold-history-analysis/out/gsi_replay.pkl",
+      "gold-history-analysis/out/summary_gsi.json",
+      "gold-history-analysis/out/tables/*",
+      "gold-history-analysis/REPORT.md"
+    ],
+    "label_for_existing_outputs": "require recomputation or explicit reinterpretation before reuse under corrected timestamp semantics"
+  },
+  "limitations": [
+    "Original file not present; no hash, size, or file-level audit can be performed here.",
+    "Symbol, recorder, license, and redistribution rights inferred from filename only.",
+    "TickVolume and Spread are unusable placeholders per prior audit.",
+    "Timestamp timezone is inferred/assumed from values, not verified from the file.",
+    "Historical research outputs depend on the defective bucket-start timing and cannot be treated as validated under the corrected semantics until recomputed from the original CSV or an equivalent permitted dataset.",
+    "This manifest does not authorize redistribution or reuse of the original CSV."
+  ]
+}

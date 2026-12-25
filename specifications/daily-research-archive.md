@@ -213,6 +213,33 @@ A portable source zip (`dist/gsi-step0a-portable.zip`, when built) excludes `run
 
 ---
 
-## 12. Verification coverage
+## 12. Docker persistence
 
-`tests/test_archive.py` contains 15 tests: automatic daily folder creation, UTC date rollover, continuous writing, interruption recovery, idempotent export/no duplicates, manifest consistency, SHA-256 verification, corruption detection, regeneration from SQLite, outcomes crossing midnight, provisional-to-finalized lifecycle, historical dashboard selection (read-only + config preservation), live/simulated isolation, and audit/revision behavior. Existing DB/server/history tests remain unchanged and passing.
+The container runs the prototype as an unprivileged user (`10001:10001`) and writes two kinds of state:
+
+- **Operational state — `/app/runtime`:** the live or simulated SQLite database, WAL/SHM files, logs, PID/lock files and any raw import files. This is the authoritative store. Without it the container starts a fresh warm-up on every run.
+- **Research evidence — `/app/data`:** the permanent daily research archives under `/app/data/daily/` (LIVE) and `/app/data/simulated/daily/` (SIMULATED), plus `_audit/` and `_revisions/`. These are deterministic exports of committed SQLite records. They are separate from the operational database and must survive a `--rm` container recreation.
+
+Both are declared as `VOLUME` in the Dockerfile:
+
+```
+VOLUME ["/app/runtime", "/app/data"]
+```
+
+The `.dockerignore` keeps the generated local trees `data/daily/` and `data/simulated/daily/` out of the image. A built image ships only source and the committed sample archive under `data/sample/`; it does not package your accumulated research archives into the image. If you copy a built image to another machine and run it without both volumes, the operational database is lost and the daily archives the container wrote since the last volume mount are lost.
+
+Persistence verification checklist (run in a Docker-enabled environment):
+
+1. Build the image: `docker build -t gsi-step0a:0.1.0 .`
+2. Create the data volume: `docker volume create gsi-step0a-data`
+3. Run the container with both volumes and let it write at least one archive day, for example:
+   - `docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime -v gsi-step0a-data:/app/data gsi-step0a:0.1.0`
+   - Or run a simulated archive explicitly: `docker run --rm -v gsi-step0a-data:/app/data gsi-step0a:0.1.0 python run.py simulate --minutes 300 --seed 20261223 --end 2026-12-23T21:00:00Z --export`
+4. Stop and remove the container.
+5. Recreate the container with the same named volumes.
+6. Verify the archive survived: `docker run --rm -v gsi-step0a-data:/app/data gsi-step0a:0.1.0 python tools/verify_archive.py /app/data/sample/daily/2026-12-23` (or the day you wrote), or mount the volume and run `python run.py archive --verify` / `python run.py archive --simulated --verify` from the mounted host path.
+7. Confirm that the archive is readable, passes integrity checks and still contains the expected lifecycle/status, record counts and config hashes.
+
+Image-exclusion check: after building, run `docker run --rm gsi-step0a:0.1.0 ls -la /app/data` and confirm the image does not ship a populated `daily/` or `simulated/daily/` tree (only the directories the `RUN` step created and the committed `data/sample/` remain). The generated trees are written at runtime under the mounted `/app/data` volume.
+
+The operations above are the authoritative evidence for Docker persistence. If Docker is unavailable in the current environment, persistence is **not verified** here and must be completed with the steps above before this correction can be treated as verified.

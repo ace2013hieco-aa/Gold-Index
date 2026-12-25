@@ -29,7 +29,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Real-data live exports + SHA-256 manifest | Done | `exports/live/` (see dated report for counts/hashes) |
 | Source register with context-only, excluded and rejected sources | Done | `data-sources/source-register.md`; `/api/sources` |
 | Methodology specification | Done | `specifications/GSI-browser-prototype-methodology.md` |
-| Tests and QA | Done | 170 stdlib tests passing (155 + 15 archive tests); headless Chrome smoke/chart/archive checks and screenshots run; see dated reports |
+| Tests and QA | Done | stdlib test suite passing (current run `python -m pytest tests/ -q --tb=short`: 174 passed, 88 subtests passed; includes archive, timestamp-alignment, block-bootstrap and provenance-manifest tests); see dated reports |
 | Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md` |
 | Local git repository | Initialized and committed locally with portable MinGit 2.56.1.windows.2; **no remote configured and nothing pushed** | Commit hash recorded in the delivery summary and `git log -1`; no remote URL/credentials were supplied and none was invented |
 
@@ -90,3 +90,4 @@ Any future stage must ship with: versioned configs, updated methodology/source r
 | 2026-12-25 | Historical views read archive files only; same-day comparisons match exact `as_of`, cross-day comparisons match exact UTC time-of-day; no interpolation | Read-only history must not silently recalculate old scores with current configs; compare only matched observations |
 | 2026-12-25 | Commit a small verified SIMULATED sample archive (`data/sample/daily/2026-12-23/`); keep generated live/simulated archive trees gitignored and never auto-deleted | Provide visible proof of format/checksums without committing personal live research state or 100+ MB runtime archives |
 | 2026-12-25 | Permanent daily research archive completed and verified within Step 0A; no remote configured, nothing pushed | Deliverable requested inside Step 0A; `git remote -v` is empty so no push was possible and none was claimed |
+| 2026-12-25 | Adversarial audit continuations added: CRITICAL 3A/3B, MAJOR 6–9, full suite re-run, dated report | Corrections and evidence added for independent review; Step 0A not approved by this work |

@@ -21,6 +21,8 @@ def rebuild_state(conn, configs: list[dict[str, Any]], now: datetime | None = No
     """Re-evaluate all cycles from raw data, persist snapshots, resolve outcomes."""
     now_dt = parse_utc(now) if now is not None else now_utc()
     run_id = uuid.uuid4().hex
+    # Reject same config_id with a changed effective hash before any rebuild work.
+    db.assert_configs_identity(conn, configs)
     cycles = db.load_cycles(conn)
     evaluated = evaluate_all(cycles, configs, now=now_dt) if cycles else {cfg["config_id"]: [] for cfg in configs}
     all_snaps = [s for cfg in configs for s in evaluated.get(cfg["config_id"], [])]

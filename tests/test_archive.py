@@ -355,9 +355,10 @@ class TestArchiveCore(unittest.TestCase):
         regen = archive.regenerate_day(
             self.root, self.conn, self.configs, db.MODE_LIVE, "2026-12-23",
             now=datetime(2026, 12, 23, 15, 31, 0, tzinfo=UTC),
+            reason="unit-test recovery of open-day corruption",
         )
         self.assertTrue(regen["regenerated"])
-        self.assertTrue(archive.verify_archive(day_dir, "2026-12-23")["ok"])
+        self.assertTrue(archive.verify_archive(day_dir, "2026-12-23", expected_mode=db.MODE_LIVE)["ok"])
         self.assertEqual(path.read_bytes(), original)
         audit = (day_dir.parent / "_audit" / "audit.jsonl").read_text(encoding="utf-8")
         self.assertIn("regenerated", audit)
@@ -422,13 +423,18 @@ class TestArchiveCore(unittest.TestCase):
         self.assertEqual(res["status"], "INTEGRITY_ERROR")
         self.assertFalse(res["wrote"])
         self.assertEqual(path.read_bytes(), corrupted, "finalized corrupted archive must not be overwritten")
-        # Explicit regeneration repairs it and is audited.
+        # Explicit regeneration preserves the corrupted original, then publishes a replacement.
         regen = archive.regenerate_day(
             self.root, self.conn, self.configs, db.MODE_LIVE, "2026-12-23",
             now=datetime(2026, 12, 25, 12, 6, 0, tzinfo=UTC),
+            reason="unit-test recovery of finalized corruption",
         )
         self.assertEqual(regen["status"], "FINALIZED")
-        self.assertTrue(archive.verify_archive(day_dir, "2026-12-23")["ok"])
+        self.assertTrue(archive.verify_archive(day_dir, "2026-12-23", expected_mode=db.MODE_LIVE)["ok"])
+        self.assertIsNotNone(regen.get("preserved_original_dir"))
+        preserved = Path(regen["preserved_original_dir"])
+        self.assertTrue(preserved.is_dir())
+        self.assertEqual((preserved / archive.SNAPSHOT_FILE).read_bytes(), corrupted)
 
 
 class TestArchiveIsolationAndServers(unittest.TestCase):
@@ -818,15 +824,203 @@ class TestArchiveIsolationAndServers(unittest.TestCase):
         sim_conn = db.connect(self.root / "runtime" / "simulated.sqlite3", mode=db.MODE_SIMULATED)
         try:
             regen = archive.regenerate_day(
-                self.root, sim_conn, self.server_configs, db.MODE_SIMULATED, "2026-12-24", now=self.now0
+                self.root, sim_conn, self.server_configs, db.MODE_SIMULATED, "2026-12-24",
+                now=self.now0, reason="unit-test API recovery after simulated corruption",
             )
             self.assertTrue(regen["regenerated"])
         finally:
             sim_conn.close()
-        self.assertTrue(archive.verify_archive(day_dir, "2026-12-24")["ok"])
+        self.assertTrue(archive.verify_archive(day_dir, "2026-12-24", expected_mode=db.MODE_SIMULATED)["ok"])
         status, _, body = self._get(self.sim_server, "/api/archive/day?date=2026-12-24")
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["usable"])
+
+
+class TestArchiveAdversarialCorrections(unittest.TestCase):
+    """Regression coverage for Step 0A adversarial audit corrections."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(self._tmp.name)
+        self.configs = configs_for(self.root)
+        self.conn = db.connect(self.root / "runtime" / "live.sqlite3", mode=db.MODE_LIVE)
+
+    def tearDown(self):
+        self.conn.close()
+        self._tmp.cleanup()
+
+    def _finalized_day(self, date="2026-12-23"):
+        cycles = make_cycles(165, start=datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC), vary=True)
+        seed_cycles(self.conn, cycles)
+        # Resolve outcomes past the finalize window so the day can leave PROVISIONAL.
+        finalize_now = datetime(2026, 12, 25, 12, 0, 0, tzinfo=UTC)
+        pipeline.rebuild_state(self.conn, self.configs, now=finalize_now)
+        res = archive.sync_archives(
+            self.root, self.conn, self.configs, db.MODE_LIVE,
+            now=finalize_now, dates=[date], resolve=True, check_finalized=True,
+        )["results"][0]
+        self.assertEqual(res["status"], "FINALIZED", res)
+        return self.root / "data" / "daily" / date
+
+    def test_regenerate_requires_reason_and_preserves_valid_finalized(self):
+        day_dir = self._finalized_day()
+        original = digest_tree(day_dir)
+        with self.assertRaises(ValueError):
+            archive.regenerate_day(
+                self.root, self.conn, self.configs, db.MODE_LIVE, "2026-12-23",
+                now=datetime(2026, 12, 25, 12, 10, 0, tzinfo=UTC), reason="",
+            )
+        regen = archive.regenerate_day(
+            self.root, self.conn, self.configs, db.MODE_LIVE, "2026-12-23",
+            now=datetime(2026, 12, 25, 12, 10, 0, tzinfo=UTC),
+            reason="adversarial: replace finalized with audited regeneration",
+        )
+        self.assertTrue(regen["regenerated"])
+        self.assertIsNotNone(regen["preserved_original_dir"])
+        preserved = Path(regen["preserved_original_dir"])
+        self.assertTrue((preserved / "preservation_note.json").is_file())
+        for name, digest in original.items():
+            self.assertEqual(
+                hashlib.sha256((preserved / name).read_bytes()).hexdigest(), digest, name
+            )
+        self.assertTrue(archive.verify_archive(day_dir, "2026-12-23", expected_mode=db.MODE_LIVE)["ok"])
+        # Repeated regeneration preserves the previous canonical bytes again.
+        before_second = digest_tree(day_dir)
+        regen2 = archive.regenerate_day(
+            self.root, self.conn, self.configs, db.MODE_LIVE, "2026-12-23",
+            now=datetime(2026, 12, 25, 12, 11, 0, tzinfo=UTC),
+            reason="adversarial: repeated regeneration",
+        )
+        preserved2 = Path(regen2["preserved_original_dir"])
+        for name, digest in before_second.items():
+            self.assertEqual(
+                hashlib.sha256((preserved2 / name).read_bytes()).hexdigest(), digest, name
+            )
+
+    def test_same_config_id_weight_change_rejected_before_historical_rebuild(self):
+        cycles = make_cycles(40, start=datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC), vary=True)
+        seed_cycles(self.conn, cycles)
+        pipeline.rebuild_state(self.conn, self.configs, now=datetime(2026, 12, 23, 14, 30, 0, tzinfo=UTC))
+        snaps_before = db.load_snapshots(self.conn)
+        outcomes_before = len(db.load_outcomes(self.conn))
+        raw = json.loads((self.root / "configs" / "gsi-free-composite@0.1.0.json").read_text(encoding="utf-8"))
+        raw["factors"][0]["weight"] = 0.50
+        raw["factors"][1]["weight"] = 0.35
+        (self.root / "configs" / "gsi-free-composite@0.1.0.json").write_text(
+            json.dumps(raw, indent=2), encoding="utf-8"
+        )
+        mutated = configs_for(self.root)
+        with self.assertRaises(db.ConfigIdentityError):
+            pipeline.rebuild_state(self.conn, mutated, now=datetime(2026, 12, 23, 14, 31, 0, tzinfo=UTC))
+        self.assertEqual(len(db.load_snapshots(self.conn)), len(snaps_before))
+        self.assertEqual(len(db.load_outcomes(self.conn)), outcomes_before)
+        # New version/config_id is accepted and does not delete the old identity.
+        raw["model_version"] = "0.1.2"
+        raw["config_id"] = "gsi-free-composite@0.1.2"
+        validated = validate_config(raw, source="variant")
+        variant = dict(validated)
+        variant["_sha256"] = hashlib.sha256(
+            json.dumps(validated, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        variant["_source_file"] = "variant.json"
+        baseline = next(c for c in self.configs if c["config_id"] == CID_BASE)
+        pipeline.rebuild_state(
+            self.conn, [variant, baseline], now=datetime(2026, 12, 23, 14, 32, 0, tzinfo=UTC)
+        )
+        ids = {s["config_id"] for s in db.load_snapshots(self.conn)}
+        self.assertIn(CID_COMP, ids)
+        self.assertIn("gsi-free-composite@0.1.2", ids)
+
+    def test_wrong_mode_archive_rejected_on_live_and_simulated_reads(self):
+        live_day = self._finalized_day("2026-12-23")
+        simulate_mod.create_simulated_database(
+            self.root, self.configs,
+            end=datetime(2026, 12, 23, 16, 0, 0, tzinfo=UTC),
+            minutes=90, seed=7, now=datetime(2026, 12, 25, 12, 0, 0, tzinfo=UTC),
+        )
+        sim_day = self.root / "data" / "simulated" / "daily" / "2026-12-23"
+        self.assertTrue(sim_day.is_dir())
+
+        # Plant a valid simulated archive into the live directory tree.
+        live_probe = self.root / "data" / "daily" / "2026-12-22"
+        shutil.copytree(sim_day, live_probe)
+        # Simulated fixture uses archive_date 2026-12-23; rewrite folder date check
+        # by copying into a same-date live path after moving the real live day aside.
+        live_aside = self.root / "data" / "daily" / "_aside_live"
+        shutil.move(str(live_day), str(live_aside))
+        shutil.copytree(sim_day, live_day)
+        ver_live = archive.verify_archive(live_day, "2026-12-23", expected_mode=db.MODE_LIVE)
+        self.assertFalse(ver_live["ok"])
+        self.assertTrue(any("does not match expected" in e for e in ver_live["errors"]))
+        day = archive.read_day(self.root, db.MODE_LIVE, "2026-12-23")
+        self.assertFalse(day["usable"])
+        self.assertEqual(day["mode"], "LIVE")
+        self.assertFalse(day["simulated"])
+        self.assertIn("mode does not match", day["warning"])
+        with self.assertRaises(archive.ArchiveIntegrityError):
+            archive.export_day(self.root, db.MODE_LIVE, "2026-12-23", "json")
+
+        # Reverse: plant the preserved live archive into the simulated tree.
+        shutil.rmtree(sim_day)
+        shutil.copytree(live_aside, sim_day)
+        ver_sim = archive.verify_archive(sim_day, "2026-12-23", expected_mode=db.MODE_SIMULATED)
+        self.assertFalse(ver_sim["ok"])
+        self.assertTrue(any("does not match expected" in e for e in ver_sim["errors"]))
+        sim_read = archive.read_day(self.root, db.MODE_SIMULATED, "2026-12-23")
+        self.assertFalse(sim_read["usable"])
+        self.assertEqual(sim_read["mode"], "SIMULATED")
+        self.assertTrue(sim_read["simulated"])
+        with self.assertRaises(archive.ArchiveIntegrityError):
+            archive.export_day(self.root, db.MODE_SIMULATED, "2026-12-23", "zip")
+
+    def test_concurrent_sync_and_interrupted_publish_recovery(self):
+        cycles = make_cycles(80, start=datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC), vary=True)
+        seed_cycles(self.conn, cycles)
+        pipeline.rebuild_state(self.conn, self.configs, now=datetime(2026, 12, 23, 14, 50, 0, tzinfo=UTC))
+        date = "2026-12-23"
+        errors: list[BaseException] = []
+        results: list[dict] = []
+
+        def worker():
+            try:
+                conn = db.connect(self.root / "runtime" / "live.sqlite3", mode=db.MODE_LIVE)
+                try:
+                    results.append(
+                        archive.sync_day(
+                            self.root, conn, self.configs, db.MODE_LIVE, date,
+                            now=datetime(2026, 12, 23, 14, 55, 0, tzinfo=UTC),
+                        )
+                    )
+                finally:
+                    conn.close()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        self.assertFalse(errors, errors)
+        self.assertEqual(len(results), 4)
+        day_dir = self.root / "data" / "daily" / date
+        ver = archive.verify_archive(day_dir, date, expected_mode=db.MODE_LIVE)
+        self.assertTrue(ver["ok"], ver["errors"])
+        # Interrupted publication: leave a corrupt staging folder; the next
+        # publish must clean orphans and leave a complete verified archive.
+        staging = day_dir.parent / f".staging-{date}-deadbeef"
+        if staging.exists():
+            shutil.rmtree(staging)
+        shutil.copytree(day_dir, staging)
+        (staging / archive.MANIFEST_FILE).write_text("{not-json", encoding="utf-8")
+        # Force a rewrite by bumping the evaluation clock past day-end.
+        res = archive.sync_day(
+            self.root, self.conn, self.configs, db.MODE_LIVE, date,
+            now=datetime(2026, 12, 24, 0, 5, 0, tzinfo=UTC),
+        )
+        self.assertTrue(archive.verify_archive(day_dir, date, expected_mode=db.MODE_LIVE)["ok"])
+        self.assertFalse(staging.exists(), "orphan staging dirs must be cleaned on publish")
+        self.assertIn(res["status"], ("OPEN", "PROVISIONAL", "FINALIZED"))
 
 
 if __name__ == "__main__":

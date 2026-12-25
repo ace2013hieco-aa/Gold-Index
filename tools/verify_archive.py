@@ -22,6 +22,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify a permanent daily archive folder")
     parser.add_argument("path", help="archive day folder, e.g. data/sample/daily/2026-12-23")
     parser.add_argument("--date", default=None, help="expected UTC archive date (default: folder name)")
+    parser.add_argument(
+        "--mode",
+        default=None,
+        choices=("live", "simulated"),
+        help="expected archive mode (rejects wrong-mode folders)",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
@@ -36,7 +42,7 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    result = archive.verify_archive(day_dir, expected_date=expected)
+    result = archive.verify_archive(day_dir, expected_date=expected, expected_mode=args.mode)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:

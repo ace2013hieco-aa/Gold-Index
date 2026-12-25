@@ -209,7 +209,21 @@ def load_configs(config_dir: Path) -> list[dict[str, Any]]:
     model_ids = [c["model_id"] for c in configs]
     if len(set(model_ids)) != len(model_ids):
         raise ConfigError("duplicate model_id values across config files")
+    # Effective identity is (config_id, config_sha256). Callers that write
+    # historical snapshots must also enforce DB-registered hash immutability
+    # (see db.register_config_identity). Changing any effective parameter
+    # requires a new model_version and therefore a new config_id.
     return configs
+
+
+def assert_config_hash_unchanged(cfg: dict[str, Any], expected_sha256: str) -> None:
+    """Raise ConfigError when an effective config no longer matches a pinned hash."""
+    actual = cfg.get("_sha256")
+    if actual != expected_sha256:
+        raise ConfigError(
+            f"config_id {cfg.get('config_id')} hash changed: expected {expected_sha256}, "
+            f"got {actual}. Bump model_version / config_id instead of editing in place."
+        )
 
 
 def get_config(configs: list[dict[str, Any]], config_id: str) -> dict[str, Any]:
