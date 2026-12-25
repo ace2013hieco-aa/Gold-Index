@@ -32,7 +32,7 @@ class TestProjectConfigs(unittest.TestCase):
             self.assertEqual(cfg["normalization"]["min_baseline_samples"], 30)
             self.assertEqual(cfg["normalization"]["max_baseline_samples"], 30)
             self.assertEqual(cfg["normalization"]["lookback_days"], 60)
-            self.assertTrue(cfg["normalization"]["same_session_class"])
+            self.assertFalse(cfg["normalization"]["same_session_class"])
             self.assertTrue(cfg["normalization"]["strictly_prior"])
             self.assertEqual(cfg["smoothing"]["half_life_minutes"], 5.0)
             self.assertEqual(cfg["smoothing"]["reset_gap_minutes"], 15.0)
@@ -114,6 +114,10 @@ class TestConfigValidation(unittest.TestCase):
     def test_valid_raw_configs_accepted(self):
         validate_config(copy.deepcopy(self.raw), "composite")
         validate_config(copy.deepcopy(self.baseline), "baseline")
+        for session_scoped in (True, False):
+            raw = copy.deepcopy(self.raw)
+            raw["normalization"]["same_session_class"] = session_scoped
+            validate_config(raw, "composite")
 
     def test_weights_must_sum_to_one(self):
         raw = copy.deepcopy(self.raw)
@@ -168,7 +172,7 @@ class TestConfigValidation(unittest.TestCase):
             ("score", "missing_factor_policy", "renormalize", "missing_factor_policy"),
             ("score", "missing_subfeature_policy", "neutral_fill", "missing_subfeature_policy"),
             ("normalization", "strictly_prior", False, "strictly_prior"),
-            ("normalization", "same_session_class", False, "same_session_class"),
+            ("normalization", "same_session_class", "yes", "must be a boolean"),
             ("normalization", "zero_mad_fallback", "zero", "zero_mad_fallback"),
             ("normalization", "mad_consistency_constant", 1.0, "mad_consistency_constant"),
             ("normalization", "baseline_samples", 29, "baseline_samples"),

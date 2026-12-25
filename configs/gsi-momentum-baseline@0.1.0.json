@@ -24,7 +24,7 @@
     "min_baseline_samples": 30,
     "max_baseline_samples": 30,
     "lookback_days": 60,
-    "same_session_class": true,
+    "same_session_class": false,
     "strictly_prior": true,
     "sample_kind": "prior_overlapping_feature_observations",
     "overlap_disclosure": "Successive 30-second feature samples overlap and are serially dependent. Baseline dispersion is descriptive only and is not a confidence interval or independent statistical evidence."

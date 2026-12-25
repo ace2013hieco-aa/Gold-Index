@@ -18,12 +18,12 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Two independently evaluated models:**
   - **Free-Data Composite GSI** — gold momentum `0.60` (`+1`), synthetic USD basket `0.25` (`−1`), silver confirmation `0.15` (`+1`).
   - **Gold Momentum Baseline** — gold momentum `1.00` (`+1`).
-- **Transparent engine:** causal 30-sample same-session baseline, median/MAD normalization with feature-specific floors, clipping, factor breakdown with contribution points, explicit quality gates and no imputation, irregular-time EMA smoothing (half-life 5 min) with raw and smoothed values separate.
+- **Transparent engine:** causal 30-sample rolling baseline pooled across sessions, median/MAD normalization with feature-specific floors, clipping, factor breakdown with contribution points, explicit quality gates and no imputation, irregular-time EMA smoothing (half-life 5 min) with raw and smoothed values separate.
 - **Forward outcomes (exploratory):** simple gold returns at 15/30/60 minutes from the first stored tick at/after the target within a 90-second tolerance; pending/unresolved/frozen rules; no look-ahead.
 - **Evidence:** per-model/horizon counts, directional agreement, Spearman rank correlation, fixed score buckets, and offline leave-one-factor-out ablation (research diagnostic only; live weights never change).
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`.
-- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 154 stdlib tests, headless-Chrome smoke/screenshot tools.
+- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 155 stdlib tests, headless-Chrome smoke/screenshot tools.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -59,7 +59,7 @@ Options: `--port 8770`, `--host 127.0.0.1` (default bind is loopback only), `--n
 ### First live run
 
 - `run.py run` creates `runtime/live.sqlite3` if missing, warms the read cache, starts the background collector and serves the dashboard.
-- The **first 150 cycles (~75 minutes)** are warm-up: every score is suppressed until each subfeature has 30 strictly prior valid samples in the same coarse session class. The dashboard shows explicit warm-up/staleness/quality explanations rather than inventing a score.
+- The **first 150 cycles (~75 minutes)** are warm-up: every score is suppressed until each subfeature has 30 strictly prior valid samples across all sessions. The baseline rolls continuously across session boundaries, so session changes do not reset warm-up. The dashboard shows explicit warm-up/staleness/quality explanations rather than inventing a score.
 - Live history is **accumulated by polling only**. Disclosed history from Gold-API.com is key/premium-gated and is not used.
 - Closing the terminal stops both server and collector. Re-running resumes from the accumulated store.
 
@@ -105,7 +105,7 @@ alpha = 1 − 2^(−Δt / 5 min)              smoothed_t = alpha × raw_t + (1 �
 ```
 
 - **Subfeatures:** non-overlapping returns `0–5m`, `5–15m`, `15–60m` with factor-specific sub-weights (gold `0.40/0.35/0.25`, USD `0.40/0.35/0.25`, silver `0.35/0.35/0.30`).
-- **Baseline:** the 30 most recent valid strictly prior raw subfeature observations in the same coarse session class within 60 days; `min = max = 30`; MAD floor falls back to the feature-specific `scale_floor`.
+- **Baseline:** the 30 most recent valid strictly prior raw subfeature observations pooled across all coarse sessions within 60 days (`same_session_class = false`); `min = max = 30`; MAD floor falls back to the feature-specific `scale_floor`.
 - **No neutral imputation:** any missing/rejected subfeature makes the whole factor `MISSING`; any required factor or quality failure suppresses the **entire model score** for that cycle. Missing subfeatures/factors/endpoints are disclosed with reasons. Active weights are fixed and never renormalized at runtime.
 - **Quality limits:** `max_source_age_seconds=90`, `max_cross_endpoint_skew_seconds=5`, `anchor_max_lag_seconds=90`, `max_gap_seconds=120`; finite positive payloads; composite requires all 8 endpoints, baseline requires gold only; sanity limits per subfeature reject outlier returns. Source/anchor/cycle timestamps later than a 5-second clock-skew tolerance are treated as future-dated and rejected; the required endpoint set is also checked against the max source age.
 - **Smoothing:** resets to raw on the first valid score or after gaps > 15 minutes; suppressed snapshots never update smoothing state. Raw and smoothed values are always shown separately; evidence uses `smoothed_gsi`.
@@ -180,17 +180,17 @@ Simulated exports additionally carry `mode: "SIMULATED"`, `simulated: true` and 
 
 ## Configuration & versioning
 
-- `configs/gsi-free-composite@0.1.0.json` — SHA-256 `6fc57020865bdaf464464d8a1af576ed76595672945dac12f9f1174882e1c61d`
-- `configs/gsi-momentum-baseline@0.1.0.json` — SHA-256 `ee6e31ed6bed4ed6db9e0559ac09f83364ef840cbf3c65337acbb5a6393125a7`
+- `configs/gsi-free-composite@0.1.0.json` — SHA-256 `d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002`
+- `configs/gsi-momentum-baseline@0.1.0.json` — SHA-256 `6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36`
 
-Configs carry weights, direction, subfeature windows/weights/scale floors/sanity limits, baseline parameters, quality limits, smoothing half-life/reset, session definitions, outcome horizons/tolerance and provenance metadata. Changing methodology parameters requires a new model version and config file (update the version fields rather than editing a released version in place). A config-hash change replaces that model's snapshots and clears its outcomes; with an unchanged hash, new snapshots are appended incrementally and existing resolved outcomes stay frozen. If a same-hash rebuild changes or removes a previously stored snapshot, outcomes for those changed/removed cycles are invalidated while outcomes for unchanged snapshots remain valid. The read cache is invalidated via committed generation counters (safe across WAL reuse/checkpoints) and never caches uncommitted reads.
+Configs carry weights, direction, subfeature windows/weights/scale floors/sanity limits, baseline parameters, quality limits, smoothing half-life/reset, session definitions, outcome horizons/tolerance and provenance metadata. Changing methodology parameters changes the config SHA-256; while the prototype is provisional, rebuilding with a changed hash replaces that model's snapshots and recomputes its outcomes from raw cycles. Released configs should instead get a new `model_version` and file rather than being edited in place. With an unchanged hash, new snapshots are appended incrementally and existing resolved outcomes stay frozen. If a same-hash rebuild changes or removes a previously stored snapshot, outcomes for those changed/removed cycles are invalidated while outcomes for unchanged snapshots remain valid. The read cache is invalidated via committed generation counters (safe across WAL reuse/checkpoints) and never caches uncommitted reads.
 
 ---
 
 ## Tests, browser QA and screenshots
 
 ```sh
-# 154 standard-library unit/integration tests (temp stores only; no network required)
+# 155 standard-library unit/integration tests (temp stores only; no network required)
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Headless-Chrome visual/console smoke + screenshots against a running server
@@ -253,7 +253,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     154 stdlib unit/integration tests
+├─ tests/                     155 stdlib unit/integration tests
 ├─ tools/                     ui_smoke.py, ui_screens.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md
 ├─ data-sources/              source-register.md
@@ -274,7 +274,7 @@ HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, 
 1. **Exploratory only.** Evidence is a short, non-independent, overlapping 30-second sample from one accumulation window. No significance tests, predictive claims or skill validation are made. Nothing here approves GSI v1.0 or advances beyond Step 0A.
 2. **Not a probability.** The 0–100 scale is directional sentiment; `50` is neutral. It is not a forecast, confidence score, expected return or trade signal.
 3. **Source quality.** Gold-API.com is an aggregator of unnamed upstream providers with ~30-second updates, not exchange-level data or COMEX order flow. Timestamp skew/staleness gates mitigate but do not eliminate source risk.
-4. **No intraday warm-start history.** Historical minute data is gated; live scores exist only after accumulated warm-up (~75 minutes of 30-second cycles per session class; session-class baselines can take longer across session transitions).
+4. **No intraday warm-start history.** Historical minute data is gated; live scores exist only after accumulated warm-up (~75 minutes of 30-second cycles to form 60-minute returns and 30 prior baseline samples; baselines roll continuously across sessions and do not reset at session boundaries).
 5. **Composite is provisional.** Order flow, live Treasury yields and live safe-haven/vol signals are excluded due to lack of verified free sources; the three active factors are not a final factor set. Synthetic USD basket is not official ICE DXY.
 6. **Context gaps.** BLS CPI/NFP calendar is unavailable (HTTP 403, not bypassed). Treasury/Frankfurter data are daily context and never enter the live score. Sessions are coarse, DST-aware time buckets, not an exchange holiday calendar.
 7. **Outcome gaps are real.** A missing tick inside the 90-second tolerance yields `UNRESOLVED`; gaps are not filled or interpolated. Pending outcomes remain pending until the target has passed.

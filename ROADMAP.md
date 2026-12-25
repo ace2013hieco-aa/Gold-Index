@@ -18,7 +18,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 |---|---|---|
 | Versioned configs: Free-Data Composite and independent Gold Momentum Baseline | Done | `configs/gsi-free-composite@0.1.0.json`, `configs/gsi-momentum-baseline@0.1.0.json` (validated hashes pinned in methodology/README) |
 | Live 30-second collector for 8 no-key Gold-API endpoints | Done | `gsi/collector.py`, `gsi/providers.py`; live store accumulating in `runtime/live.sqlite3`; poll log shows 8/8 endpoints and 30s cadence |
-| Causal engine: 3 non-overlapping windows, 30-sample same-session baselines, median/MAD normalization + floors, clipping, contributions, quality gates, suppression, irregular EMA smoothing | Done | `gsi/engine.py`; covered by `tests/test_engine.py` |
+| Causal engine: 3 non-overlapping windows, 30-sample rolling baselines pooled across sessions, median/MAD normalization + floors, clipping, contributions, quality gates, suppression, irregular EMA smoothing | Done | `gsi/engine.py`; covered by `tests/test_engine.py` |
 | Forward outcomes: 15/30/60m simple returns, target+tolerance resolution, PENDING/RESOLVED/UNRESOLVED, frozen resolved rows, no look-ahead | Done | `gsi/outcomes.py`; `tests/test_outcomes_evidence.py` |
 | Exploratory evidence: counts, directional agreement, Spearman (average ranks), fixed score buckets, offline leave-one-factor-out ablation | Done | `gsi/evidence.py`; `/api/evidence`, `evidence.json`; live evidence markdown in `reports/` and `exports/live/` |
 | Browser dashboard: Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology, CSV/JSON export | Done | `web/`; headless-Chrome smoke tests and screenshots (`screenshots/live-*.png`, `screenshots/sim-*.png`) |
@@ -28,12 +28,12 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Real-data live exports + SHA-256 manifest | Done | `exports/live/` (see dated report for counts/hashes) |
 | Source register with context-only, excluded and rejected sources | Done | `data-sources/source-register.md`; `/api/sources` |
 | Methodology specification | Done | `specifications/GSI-browser-prototype-methodology.md` |
-| Tests and QA | Done | 154 stdlib tests passing; headless Chrome smoke/screens run; see dated report |
+| Tests and QA | Done | 155 stdlib tests passing; headless Chrome smoke/screens run; see dated report |
 | Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md` |
 | Local git repository | Initialized and committed locally with portable MinGit 2.56.1.windows.2; **no remote configured and nothing pushed** | Commit hash recorded in the delivery summary and `git log -1`; no remote URL/credentials were supplied and none was invented |
 
 **Known Step 0A constraints / accepted gaps (documented, not hidden):**
-- Live minute history is accumulated by polling only (Gold-API minute history is key/premium-gated and not bypassed); ~75 minutes of warm-up per session class before scores appear.
+- Live minute history is accumulated by polling only (Gold-API minute history is key/premium-gated and not bypassed); ~75 minutes of initial warm-up before scores appear. Baselines are pooled across sessions, so session transitions do not reset warm-up.
 - Active composite has three provisional factors (gold momentum 60%, synthetic USD 25%, silver 15%). Order flow, live Treasury yields and live safe-haven/VIX are excluded and disclosed due to lack of verified free sources.
 - Synthetic USD basket follows the official ICE USDX formula but is **not official ICE DXY**.
 - BLS CPI/NFP calendar returns HTTP 403 at discovery; not bypassed; disclosed as `UNAVAILABLE`.

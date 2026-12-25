@@ -24,7 +24,7 @@ LIMITATIONS = [
     "The USD factor uses the official ICE USDX formula applied to six live Gold-API FX rates. It is a synthetic USD basket — not the official ICE DXY.",
     "Only three live factors are active: gold momentum (60%), synthetic USD basket with inverse sign (25%) and silver confirmation (15%). Order flow, live Treasury yields and safe-haven/equity-volatility factors are excluded for lack of a verified permitted free source.",
     "Daily Treasury yields and Frankfurter/ECB reference rates are context only and never enter the live score. BLS CPI/NFP dates are UNAVAILABLE because BLS returned HTTP 403 and access controls were not bypassed.",
-    "Baseline dispersion uses overlapping 30-second observations; samples are serially dependent. 30 prior same-session samples is a descriptive normalization window, not statistical confidence.",
+    "Baseline dispersion uses overlapping 30-second observations; samples are serially dependent. 30 prior baseline samples pooled across sessions is a descriptive normalization window, not statistical confidence.",
     "Scores are suppressed whenever a required factor or quality check fails. There is no neutral imputation, forward-fill, stale-score carry-forward as live, or automatic live weight redistribution.",
     "Forward outcomes are resolved only from stored future ticks at or after target (90-second tolerance) and remain unresolved across gaps. Evidence is exploratory, tiny-N, single-session and non-independent.",
     "Session buckets are coarse U.S.-Eastern time-of-day labels without an exchange holiday calendar. There is no holiday handling, no COMEX maintenance-break handling beyond weekend close, and no order-book context.",
@@ -432,7 +432,7 @@ def build_dashboard(
         alerts.append({
             "level": "info",
             "title": "Headline composite score is warming up / unavailable",
-            "detail": "A full composite score requires valid 0–5m, 5–15m and 15–60m returns plus 30 prior same-session baseline samples for every active factor. Scores are suppressed, never partially redistributed. See the readiness checklist and factor rows below.",
+            "detail": "A full composite score requires valid 0–5m, 5–15m and 15–60m returns plus 30 prior baseline samples for every active factor. Baselines roll continuously across sessions, so session changes do not reset warm-up. Scores are suppressed, never partially redistributed. See the readiness checklist and factor rows below.",
         })
     elif headline_display["display_status"] == "STALE" and visible_cycles:
         alerts.append({

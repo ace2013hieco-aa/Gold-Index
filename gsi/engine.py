@@ -477,8 +477,13 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
     mad_const = float(norm_cfg["mad_consistency_constant"])
     clip_z = float(score_cfg["clip_z"])
 
-    # Baseline queues are keyed by feature id and session class. They contain
-    # prior valid raw feature values only (strictly before the current cycle).
+    # Baseline queues are keyed by feature id and, when session-scoped
+    # normalization is configured, session class. With continuous baselines
+    # (same_session_class=false) all sessions share one pool so the score does
+    # not reset at session boundaries. Queues contain prior valid raw feature
+    # values only (strictly before the current cycle).
+    same_session = bool(norm_cfg.get("same_session_class", True))
+    baseline_scope = "same_session" if same_session else "all_sessions"
     baseline_q: dict[str, dict[str, deque[tuple[datetime, float]]]] = {
         fid: defaultdict(lambda: deque(maxlen=max_n)) for fid in feature_ids
     }
@@ -507,7 +512,7 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
         for spec in specs:
             fid = spec["id"]
             raw = raw_row[fid]
-            q = baseline_q[fid][sess]
+            q = baseline_q[fid][sess if same_session else "_all_sessions"]
             # Prune lookback and take only strictly prior samples. (q already
             # contains only prior cycles because the current sample is added
             # below, after this calculation.)
@@ -520,6 +525,7 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
                 "baseline_n": n_prior,
                 "baseline_required": min_n,
                 "baseline_session": sess,
+                "baseline_scope": baseline_scope,
                 "baseline_lookback_days": float(norm_cfg["lookback_days"]),
             }
             if raw["status"] != "OK":
@@ -545,7 +551,11 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
                     "raw_return": raw["return"],
                     "reason": _reason(
                         "insufficient_baseline",
-                        f"{n_prior} valid prior same-session sample(s); {min_n} required",
+                        (
+                            f"{n_prior} valid prior same-session sample(s); {min_n} required"
+                            if same_session
+                            else f"{n_prior} valid prior sample(s) across all sessions; {min_n} required"
+                        ),
                     ),
                     "anchors": raw["anchors"],
                     "median": None,
@@ -913,7 +923,7 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
                 "min_baseline_samples": min_n,
                 "max_baseline_samples": max_n,
                 "lookback_days": float(norm_cfg["lookback_days"]),
-                "same_session_class": True,
+                "same_session_class": same_session,
                 "strictly_prior": True,
                 "mad_consistency_constant": mad_const,
                 "overlap_disclosure": norm_cfg.get("overlap_disclosure"),

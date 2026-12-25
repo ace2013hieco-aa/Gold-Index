@@ -78,7 +78,7 @@ def validate_config(raw: dict[str, Any], source: str = "<memory>") -> dict[str, 
     need(norm.get("zero_mad_fallback") == "feature_scale_floor", "normalization.zero_mad_fallback must be feature_scale_floor")
     need(_close(norm.get("mad_consistency_constant", 0), 1.4826), "mad_consistency_constant must be 1.4826")
     need(float(norm.get("lookback_days", 0)) > 0, "normalization.lookback_days must be positive")
-    need(norm.get("same_session_class") is True, "same_session_class must be true")
+    need(isinstance(norm.get("same_session_class"), bool), "same_session_class must be a boolean")
     need(norm.get("strictly_prior") is True, "strictly_prior must be true")
     min_n = int(norm.get("min_baseline_samples", 0) or 0)
     max_n = int(norm.get("max_baseline_samples", 0) or 0)

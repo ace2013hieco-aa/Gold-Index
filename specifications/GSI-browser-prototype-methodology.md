@@ -88,7 +88,7 @@ where `v_j` is the subfeature's internal weight and `f_j = clip(Z_j / 3, −1, +
 
 Each subfeature's raw return `X` is standardized against a historical baseline `B` made only of the **30 most recent valid strictly prior** raw observations of the same subfeature:
 
-- Same coarse session class as the current evaluation instant (`same_session_class = true`);
+- Any coarse session class: the baseline pool is not partitioned by session bucket (`same_session_class = false`), so the 30-sample baseline and warm-up continue across session boundaries; session buckets remain display metadata;
 - Within a 60-day lookback window (`lookback_days = 60`);
 - Strictly prior to the current observation and timestamp (`strictly_prior = true`);
 - Exactly 30 samples are required (`min_baseline_samples = max_baseline_samples = 30`).
@@ -100,7 +100,7 @@ Z = (X − median(B)) / max(1.4826 × MAD(B), scale_floor)
 - `MAD(B) = median(|b − median(B)|)`; the consistency constant is 1.4826.
 - If `1.4826 × MAD(B)` is below the feature-specific `scale_floor`, the floor is used as the denominator (`zero_mad_fallback = feature_scale_floor`).
 - The current observation is excluded from its own baseline. There is no look-ahead: baselines are recomputed from stored prior cycles only.
-- When fewer than 30 valid prior same-session samples exist, the subfeature is `MISSING` with reason `insufficient_baseline` (`N valid prior same-session sample(s); 30 required`).
+- When fewer than 30 valid prior samples exist, the subfeature is `MISSING` with reason `insufficient_baseline` (`N valid prior sample(s) across all sessions; 30 required`). If a config sets `same_session_class = true`, the pool is restricted to the current coarse session class and the detail says `same-session` instead.
 - Overlapping 30-second samples are serially dependent. The baseline dispersion is a descriptive normalization window, not a confidence interval and not independent statistical evidence.
 
 ### Scale floors and sanity limits (decimal returns)
@@ -172,7 +172,7 @@ smoothed_t = alpha × raw_t + (1 − alpha) × smoothed_prev
 - Half-life `H = 5 minutes`.
 - `Δt` is the actual elapsed time in minutes between the current snapshot's `as_of` and the previous valid smoothed snapshot.
 - The first valid score sets `smoothed = raw`.
-- If the gap since the last valid smoothed observation exceeds 15 minutes, smoothing resets to `smoothed = raw`.
+- If the gap since the last valid smoothed observation exceeds 15 minutes, smoothing resets to `smoothed = raw`. Session-class transitions are not data gaps and do not reset smoothing while observations continue.
 - Suppressed snapshots do not update the smoothing state; when scoring resumes, the elapsed time is measured from the last valid smoothed observation.
 - Raw and smoothed values are always displayed and exported separately; the UI and evidence use `smoothed_gsi` for directional/evidence classification, and chart/table overlays expose raw GSI.
 
@@ -191,7 +191,7 @@ Session labels use a custom U.S. Eastern time conversion with U.S. DST rules (se
 | `off_hours` | 17:00–19:00 | Yes |
 | `closed` | Friday 17:00 – Sunday 17:00 | Yes |
 
-Low-liquidity flags are disclosed alongside every snapshot. There is no COMEX maintenance-break handling beyond the weekend close.
+Low-liquidity flags are disclosed alongside every snapshot. Session buckets are metadata/display labels and do not reset the baseline or smoothing state (active configs use `same_session_class = false`). There is no COMEX maintenance-break handling beyond the weekend close.
 
 ---
 

@@ -48,7 +48,7 @@ class TestEngineNormalization(unittest.TestCase):
         self.assertEqual(n0["assets"]["gold_usd"]["value"], entry_gold(self.cycles[0]))
         self.assertAlmostEqual(n0["assets"]["gold_usd"]["source_age_seconds"], 2.0, places=6)
 
-    def test_warmup_requires_30_prior_same_session_samples(self):
+    def test_warmup_requires_30_prior_samples(self):
         # 60m warm-up for 15-60m returns: first raw valid sample at i=120.
         # It needs 30 strictly-prior valid samples -> first score at i=150.
         for snaps in (self.comp, self.base):
@@ -76,6 +76,46 @@ class TestEngineNormalization(unittest.TestCase):
         for i in range(150, 165):
             self.assertTrue(self.comp[i]["evaluated"], f"composite {i}")
             self.assertTrue(self.base[i]["evaluated"], f"baseline {i}")
+
+    def test_baseline_rolls_continuously_across_session_boundaries(self):
+        # 2026-12-23 20:30Z = 15:30 EST (new_york bucket). The coarse session
+        # changes to off_hours at 17:00 EST = 22:00Z, which is cycle 180.
+        start = datetime(2026, 12, 23, 20, 30, tzinfo=UTC)
+        cycles = make_cycles(220, start=start, vary=True)
+        rows = [
+            {
+                "id": i + 1,
+                "received_at": c["cycle_received_at"],
+                "completed_at": c["cycle_completed_at"],
+                "payload": c,
+            }
+            for i, c in enumerate(cycles)
+        ]
+        evals = evaluate_all(rows, self.configs)
+        for cid in ("gsi-free-composite@0.1.0", "gsi-momentum-baseline@0.1.0"):
+            snaps = evals[cid]
+            self.assertEqual(snaps[150]["session"]["name"], "new_york", cid)
+            self.assertEqual(snaps[180]["session"]["name"], "off_hours", cid)
+            # Old same-session baselines went empty at cycle 180 and needed
+            # 15 minutes to refill. Continuous pooling must score every cycle
+            # from warm-up completion straight through the session boundary.
+            for i in range(150, 220):
+                self.assertTrue(snaps[i]["evaluated"], f"{cid} index {i}")
+                self.assertNotIn(
+                    "insufficient_baseline",
+                    {r["code"] for r in snaps[i]["suppression_reasons"]},
+                    f"{cid} index {i}",
+                )
+            boundary = snaps[180]
+            self.assertFalse(boundary["normalization_policy"]["same_session_class"])
+            self.assertTrue(boundary["smoothing"]["applied"])
+            self.assertFalse(boundary["smoothing"]["reset"])
+            self.assertAlmostEqual(boundary["smoothing"]["delta_seconds"], 30.0)
+            gold = next(f for f in boundary["factors"] if f["id"] == "gold_momentum")
+            for sub in gold["subfeatures"]:
+                self.assertEqual(sub["baseline_scope"], "all_sessions")
+                self.assertEqual(sub["baseline_n"], 30)
+                self.assertEqual(sub["baseline_session"], "off_hours")
 
     def test_snapshot_invariants_and_formula(self):
         self.assertEqual(validate_snapshot_invariants(all_snapshots(self.evals, self.configs)), [])
@@ -106,6 +146,7 @@ class TestEngineNormalization(unittest.TestCase):
                     self.assertGreaterEqual(s["baseline_n"], 30)
                     self.assertLessEqual(s["baseline_n"], 30)
                     self.assertEqual(s["baseline_session"], "overlap")
+                    self.assertEqual(s["baseline_scope"], "all_sessions")
                     self.assertGreaterEqual(s["scale_denominator"], s["scale_floor"] - 1e-15)
                     expected_denom = max(1.4826 * s["mad"], s["scale_floor"])
                     self.assertAlmostEqual(s["scale_denominator"], expected_denom, delta=1e-8)

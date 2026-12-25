@@ -605,7 +605,7 @@
     const pills = features.length
       ? features.map((f) => h('span', {
           class: 'rp-pill ' + (f.status === 'OK' ? 'ok' : 'missing'),
-          title: (f.label || '') + ' — ' + f.status + (f.reason_detail ? ': ' + f.reason_detail : '') + ' · baseline ' + f.baseline_n + '/' + f.baseline_required + ' prior same-session samples',
+          title: (f.label || '') + ' — ' + f.status + (f.reason_detail ? ': ' + f.reason_detail : '') + ' · baseline ' + f.baseline_n + '/' + f.baseline_required + ' prior samples',
         }, f.label.replace(/ return$/, '') + ' ', h('b', null, f.baseline_n + '/' + f.baseline_required)))
       : [h('span', { class: 'rp-pill' }, 'awaiting first cycle')];
     const countText = features.length
@@ -618,7 +618,7 @@
       ),
       h('div', { class: 'rp-list' }, pills),
       h('p', { class: 'readiness-caption' },
-        'Each subfeature needs 30 valid, strictly-prior same-session samples (60-day lookback) before its robust z-score exists. Any missing subfeature makes its factor unavailable and suppresses the whole model — never imputed or renormalised live.')
+        'Each subfeature needs 30 valid, strictly-prior samples pooled across sessions (60-day lookback) before its robust z-score exists. Any missing subfeature makes its factor unavailable and suppresses the whole model — never imputed or renormalised live.')
     );
 
     const stamp = latest
@@ -924,14 +924,17 @@
     );
   }
   function baselineMeta(sub) {
+    const scope = sub.baseline_scope === 'all_sessions'
+      ? 'pooled across all sessions'
+      : (sub.baseline_session ? 'in ' + sub.baseline_session : 'same-session');
     if (isNum(sub.median)) {
-      return `Causal baseline: ${sub.baseline_n}/${sub.baseline_required} strictly-prior ${sub.baseline_session || ''} samples `
+      return `Causal baseline: ${sub.baseline_n}/${sub.baseline_required} strictly-prior samples ${scope} `
         + `(${fmtLimit(sub.baseline_lookback_days)}d lookback) · median ${pct(sub.median, 3)} · MAD ${pct(sub.mad, 3)} · `
         + `1.4826×MAD ${pct(sub.robust_scale_1_4826, 3)} · denominator ${pct(sub.scale_denominator, 3)} `
         + `(floor ${pct(sub.scale_floor, 3)})`
         + (sub.zero_mad_fallback_used ? ' · floor fallback active (robust scale at/below floor).' : '.');
     }
-    return `Causal baseline: ${sub.baseline_n}/${sub.baseline_required} strictly-prior same-session samples available `
+    return `Causal baseline: ${sub.baseline_n}/${sub.baseline_required} strictly-prior samples ${scope} available `
       + `· scale floor ${pct(sub.scale_floor, 3)} · z-score not computed for a missing subfeature.`;
   }
   function subfeatureBlock(sub) {
@@ -1119,7 +1122,7 @@
         h('h3', { class: 'card-title' }, 'Scoring math — ' + model.display_name),
         h('div', { class: 'formula-list' }, rows.map(([k, v]) => h('div', { class: 'formula-row' }, h('span', null, k), h('code', null, v)))),
         h('p', { class: 'formula-foot' },
-          `Active weights sum to ${n((cfg.factors || []).reduce((a, f) => a + Number(f.weight || 0), 0), 2)}; F ∈ [−1, +1]. With all F = +1 the raw score is 100; with all F = −1 it is 0. Causal baseline: ${fmtLimit(nm.min_baseline_samples)}–${fmtLimit(nm.max_baseline_samples)} strictly-prior same-session samples, ${fmtLimit(nm.lookback_days)}-day lookback, zero-MAD fallback to the feature scale floor.`),
+          `Active weights sum to ${n((cfg.factors || []).reduce((a, f) => a + Number(f.weight || 0), 0), 2)}; F ∈ [−1, +1]. With all F = +1 the raw score is 100; with all F = −1 it is 0. Causal baseline: ${fmtLimit(nm.min_baseline_samples)}–${fmtLimit(nm.max_baseline_samples)} strictly-prior samples ${nm.same_session_class ? 'in the same session class' : 'pooled across all sessions'}, ${fmtLimit(nm.lookback_days)}-day lookback, zero-MAD fallback to the feature scale floor.`),
         h('div', { class: 'config-link-row' }, (d.models || []).map((m) => h('a', {
           class: 'inline-link', href: '/configs/' + encodeURIComponent(m.config.source_file), target: '_blank', rel: 'noopener',
           title: 'SHA-256 ' + m.config.config_sha256,
@@ -1841,7 +1844,7 @@
         setChildren(empty, h('div', null,
           h('b', null, 'No stored observations yet. '),
           d.simulated ? 'No synthetic cycles have been generated for this database yet.'
-            : 'The chart starts accumulating after the first live poll cycle. A 60-minute return can exist only after 60 minutes of stored ticks, and 30 prior same-session samples per subfeature are then required before the first causal score appears.'
+            : 'The chart starts accumulating after the first live poll cycle. A 60-minute return can exist only after 60 minutes of stored ticks, and 30 prior samples per subfeature (pooled across sessions) are then required before the first causal score appears.'
         ));
         empty.classList.remove('hidden');
       } else {
@@ -1858,7 +1861,7 @@
       } else if (compScored === 0) {
         const comp = compositeModel(d);
         const disp = comp && comp.latest && comp.latest.display ? comp.latest.display.explanation : '';
-        text = `Warm-up in progress — ${compN} snapshot${compN === 1 ? '' : 's'} stored, 0 scored yet. Gold tape and suppressed ticks are shown; GSI lines begin once all nine subfeature baselines hold 30 prior same-session samples. ${disp || ''}`;
+        text = `Warm-up in progress — ${compN} snapshot${compN === 1 ? '' : 's'} stored, 0 scored yet. Gold tape and suppressed ticks are shown; GSI lines begin once all nine subfeature baselines hold 30 prior samples (pooled across sessions). ${disp || ''}`;
       } else {
         text = `Composite: ${compScored} scored / ${Math.max(0, compN - compScored)} suppressed · Baseline: ${baseScored} scored / ${Math.max(0, baseN - baseScored)} suppressed. `
           + 'Lines break at suppressed snapshots; nothing is interpolated across gaps. Gold price is plotted on the right axis. '
@@ -2176,7 +2179,7 @@
         kv('Quality gate', q.quality_gate_ok == null ? '—' : (q.quality_gate_ok ? 'PASS' : 'FAIL')),
         kv('Oldest required source', isNum(q.required_set_max_source_age_seconds) ? fmtAge(q.required_set_max_source_age_seconds) + ' (limit ' + fmtLimit(q.limits ? q.limits.max_source_age_seconds : 90) + 's)' : '—'),
         kv('Endpoint skew', isNum(q.required_set_skew_seconds) ? fmtAge(q.required_set_skew_seconds) + ' (limit ' + fmtLimit(q.limits ? q.limits.max_cross_endpoint_skew_seconds : 5) + 's)' : '—'),
-        kv('Baseline policy', s.normalization_policy ? `${s.normalization_policy.baseline_n} prior ${s.normalization_policy.baseline_session || 'same-session'} samples · ${s.normalization_policy.baseline_lookback_days}d lookback` : '30 prior same-session · 60d'),
+        kv('Baseline policy', s.normalization_policy ? `${fmtLimit(s.normalization_policy.min_baseline_samples)}–${fmtLimit(s.normalization_policy.max_baseline_samples)} prior ${s.normalization_policy.same_session_class ? 'same-session' : 'pooled all-session'} samples · ${fmtLimit(s.normalization_policy.lookback_days)}d lookback` : '30 prior pooled samples · 60d'),
         kv('Cycle / snapshot', '#' + s.cycle_id + (s.provisional ? ' · provisional' : '')),
         kv('Smoothing half-life', sm ? fmtLimit(sm.half_life_minutes) + ' min · reset gap ' + fmtLimit(sm.reset_gap_minutes) + ' min' : '—')
       ),
@@ -2230,7 +2233,7 @@
     const factorSection = h('section', { class: 'drawer-section' },
       h('h4', null, 'Factor breakdown', h('span', { class: 'muted' }, (s.factors || []).length + ' factors · no live renormalisation')),
       factorNodes.length ? factorNodes : h('div', { class: 'drawer-empty' }, 'No factor rows stored for this snapshot.'),
-      h('p', { class: 'drawer-note' }, 'Subfeature raw returns come from anchored stored quotes. Robust Z uses the causal median/MAD baseline of strictly prior same-session samples with the configured feature scale floor; signals are clipped to [−1, +1].')
+      h('p', { class: 'drawer-note' }, 'Subfeature raw returns come from anchored stored quotes. Robust Z uses the causal median/MAD baseline of strictly prior samples pooled across sessions, with the configured feature scale floor; signals are clipped to [−1, +1].')
     );
 
     // Section: outcomes
@@ -2687,7 +2690,7 @@ pointsᵢ = 50 × wᵢ × Fᵢ      ⇒  GSI_raw − 50 = Σᵢ pointsᵢ`),
     // 2. Causal normalization
     const card2 = methodCard(2, 'Causal robust normalization',
       h('code', { class: 'method-code' }, `Z = (X − median(B)) / max(${fmtLimit(nm.mad_consistency_constant != null ? nm.mad_consistency_constant : 1.4826)} × MAD(B), feature scale floor)`),
-      h('p', null, `For each subfeature, the baseline B is the last ${fmtLimit(baselineN)} valid, strictly-prior observations of the same subfeature with the same coarse session class, within a ${fmtLimit(lookback)}-day lookback. The current observation is never in its own baseline. Min and max baseline size are both ${fmtLimit(baselineN)}; insufficient history means the subfeature is missing.`),
+      h('p', null, `For each subfeature, the baseline B is the last ${fmtLimit(baselineN)} valid, strictly-prior observations of the same subfeature ${nm.same_session_class ? 'with the same coarse session class' : 'pooled across coarse sessions (the baseline continues across session boundaries)'}, within a ${fmtLimit(lookback)}-day lookback. The current observation is never in its own baseline. Min and max baseline size are both ${fmtLimit(baselineN)}; insufficient history means the subfeature is missing.`),
       h('ul', null,
         h('li', null, 'Median and MAD are recomputed from prior observations on every snapshot. If 1.4826 × MAD falls at or below the feature-specific scale floor, the floor becomes the denominator (zero-MAD fallback) and the subfeature discloses this.'),
         h('li', null, 'Each subfeature uses non-overlapping anchored returns 0–5m, 5–15m and 15–60m, constructed from stored quote timestamps at the cutoff.'),
