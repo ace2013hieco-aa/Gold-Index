@@ -103,6 +103,7 @@ class TestFetchEndpoint(unittest.TestCase):
 
     def test_http_error_is_recorded_without_exception(self):
         err = urllib.error.HTTPError("https://example.invalid/x", 403, "Forbidden", {}, io.BytesIO(b""))
+        self.addCleanup(err.close)
         with mock.patch("urllib.request.urlopen", side_effect=err):
             res = providers.fetch_endpoint("gold_usd", "https://example.invalid/x")
         self.assertFalse(res["ok"])

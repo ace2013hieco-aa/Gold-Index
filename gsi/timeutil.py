@@ -12,6 +12,11 @@ from datetime import datetime, timedelta, timezone
 UTC = timezone.utc
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
+# Explicit allowance for small clock skew between independent public sources
+# and this host. Anything later than this tolerance is treated as future-dated
+# data and rejected rather than admitted with a negative age.
+FUTURE_SKEW_TOLERANCE_SECONDS = 5.0
+
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
@@ -47,6 +52,15 @@ def to_millis(dt: datetime) -> int:
 def seconds_between(a: datetime, b: datetime) -> float:
     """Return a - b in seconds."""
     return (ensure_utc(a) - ensure_utc(b)).total_seconds()
+
+
+def is_future_beyond_tolerance(
+    ts: datetime | str,
+    reference: datetime | str,
+    tolerance_seconds: float = FUTURE_SKEW_TOLERANCE_SECONDS,
+) -> bool:
+    """True when ``ts`` is later than ``reference`` beyond the skew tolerance."""
+    return (ensure_utc(parse_utc(ts)) - ensure_utc(parse_utc(reference))).total_seconds() > float(tolerance_seconds)
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> datetime:

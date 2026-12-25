@@ -11,7 +11,7 @@ from typing import Any
 
 from . import db
 from .outcomes import resolve_outcomes
-from .timeutil import format_utc, now_utc, parse_utc
+from .timeutil import format_utc, is_future_beyond_tolerance, now_utc, parse_utc
 
 BUCKET_DEFINITIONS: list[tuple[str, float | None, float | None]] = [
     ("<45", None, 45.0),
@@ -169,6 +169,10 @@ def compute_evidence(conn, configs: list[dict[str, Any]], now: Any = None, resol
 
     snaps_by_config: dict[str, list[dict[str, Any]]] = {cid: [] for cid in config_ids}
     for snap in snapshots:
+        # A snapshot timestamped in the future relative to the evaluation
+        # clock is not observable yet and must not enter evidence or ablation.
+        if is_future_beyond_tolerance(snap["as_of"], now_dt):
+            continue
         snaps_by_config[snap["config_id"]].append(snap)
 
     models_out: dict[str, Any] = {}

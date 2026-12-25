@@ -21,7 +21,13 @@ from typing import Any
 
 from .config import ASSET_DEFINITIONS
 from .providers import ENDPOINTS, ENDPOINT_LABELS, SYNTHETIC_USD_DISCLOSURE, synthetic_usd_index
-from .timeutil import format_utc, parse_utc, session_info
+from .timeutil import (
+    FUTURE_SKEW_TOLERANCE_SECONDS,
+    format_utc,
+    is_future_beyond_tolerance,
+    parse_utc,
+    session_info,
+)
 
 USD_FX_ENDPOINTS = ("eur_per_usd", "gbp_per_usd", "jpy_per_usd", "cad_per_usd", "chf_per_usd", "sek_per_usd")
 PRICE_ENDPOINT_FIELDS = {"gold_usd": "price", "silver_usd": "price"}
@@ -106,6 +112,15 @@ def _extract_endpoints(cycle_ts: datetime, payload: dict[str, Any]) -> dict[str,
             info["error"] = f"payload updatedAt is missing or invalid: {raw_ts!r}"
             out[key] = info
             continue
+        if is_future_beyond_tolerance(source_ts, cycle_ts):
+            lead = (source_ts - cycle_ts).total_seconds()
+            info["future_dated"] = True
+            info["error"] = (
+                f"payload updatedAt {format_utc(source_ts)} is {lead:.1f}s after the cycle observation "
+                f"(future skew tolerance {FUTURE_SKEW_TOLERANCE_SECONDS:g}s)"
+            )
+            out[key] = info
+            continue
         info.update(
             {
                 "ok": True,
@@ -120,17 +135,20 @@ def _extract_endpoints(cycle_ts: datetime, payload: dict[str, Any]) -> dict[str,
     return out
 
 
-def normalize_cycles(cycles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def normalize_cycles(cycles: list[dict[str, Any]], now: datetime | None = None) -> list[dict[str, Any]]:
     """Turn stored raw poll cycles into timestamped asset observations.
 
     Each normalized cycle uses cycle_completed_at as its observation time, so
-    no source timestamp after the observation instant is ever used. Asset
-    values are:
+    no source timestamp after the observation instant (beyond small clock skew)
+    is ever used. When ``now`` is supplied, cycles whose observation time is in
+    the future relative to ``now`` (beyond the same skew tolerance) are dropped
+    rather than evaluated as current data. Asset values are:
       gold_usd             -> XAU/USD price from /price/XAU
       silver_usd           -> XAG/USD price from /price/XAG
       synthetic_usd_index  -> ICE-formula USD basket from the six per-USD FX
                               endpoints; labelled synthetic, never official DXY.
     """
+    now_dt = parse_utc(now) if now is not None else None
     normalized: list[dict[str, Any]] = []
     ordered = sorted(cycles, key=lambda c: (c["completed_at"], int(c.get("id") or 0)))
     seen_ids: set[int] = set()
@@ -138,8 +156,10 @@ def normalize_cycles(cycles: list[dict[str, Any]]) -> list[dict[str, Any]]:
         cid = int(cyc["id"])
         if cid in seen_ids:
             continue
-        seen_ids.add(cid)
         ts = parse_utc(cyc["completed_at"])
+        if now_dt is not None and is_future_beyond_tolerance(ts, now_dt):
+            continue
+        seen_ids.add(cid)
         payload = cyc.get("payload") or {}
         endpoints = _extract_endpoints(ts, payload)
         assets: dict[str, dict[str, Any]] = {}
@@ -236,7 +256,14 @@ def _asset_quality_reasons(asset: str, obs: dict[str, Any] | None, quality: dict
     max_skew = float(quality["max_cross_endpoint_skew_seconds"])
     age = obs["source_age_seconds"]
     skew = obs["skew_seconds"]
-    if age > max_age:
+    if age < -FUTURE_SKEW_TOLERANCE_SECONDS:
+        issues.append(
+            _reason(
+                "future_source_timestamp",
+                f"source timestamp is {-age:.1f}s after the observation (future skew tolerance {FUTURE_SKEW_TOLERANCE_SECONDS:g}s)",
+            )
+        )
+    elif age > max_age:
         issues.append(_reason("stale_source", f"source age {age:.1f}s exceeds {max_age:g}s limit"))
     if skew > max_skew:
         issues.append(_reason("source_skew", f"endpoint source-time skew {skew:.1f}s exceeds {max_skew:g}s limit"))
@@ -314,6 +341,17 @@ def _compute_raw_feature(
                 "anchors": anchors,
             }
         # Anchor quote quality is evaluated as of the cycle that observed it.
+        if anchor["source_age_seconds"] < -FUTURE_SKEW_TOLERANCE_SECONDS:
+            return {
+                "status": "MISSING",
+                "return": None,
+                "reason": _reason(
+                    "anchor_future_source_timestamp",
+                    f"{label} anchor at {anchor['as_of']} had a future source timestamp "
+                    f"({-anchor['source_age_seconds']:.1f}s ahead; tolerance {FUTURE_SKEW_TOLERANCE_SECONDS:g}s)",
+                ),
+                "anchors": anchors,
+            }
         if anchor["source_age_seconds"] > max_age:
             return {
                 "status": "MISSING",
@@ -590,6 +628,10 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
             ep = cycle["endpoints"].get(ep_key)
             if not ep or not ep.get("ok"):
                 err = (ep or {}).get("error") or "endpoint missing"
+                if ep and ep.get("future_dated"):
+                    model_endpoint_issues.append(
+                        _reason("future_source_timestamp", f"{ep_key}: {err}")
+                    )
                 model_endpoint_issues.append(
                     _reason("missing_endpoint", f"{ep_key}: {err}")
                 )
@@ -606,6 +648,14 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
                     _reason(
                         "required_set_skew_exceeded",
                         f"required endpoint source timestamps span {required_set_skew:.1f}s; limit {skew_limit:g}s",
+                    )
+                )
+            max_age_limit = float(quality["max_source_age_seconds"])
+            if required_set_max_age > max_age_limit:
+                model_endpoint_issues.append(
+                    _reason(
+                        "required_set_stale_source",
+                        f"required endpoint source age {required_set_max_age:.1f}s exceeds {max_age_limit:g}s limit",
                     )
                 )
 
@@ -873,14 +923,20 @@ def _evaluate_config(normalized: list[dict[str, Any]], cfg: dict[str, Any]) -> l
     return snapshots
 
 
-def evaluate_all(cycles: list[dict[str, Any]], configs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def evaluate_all(
+    cycles: list[dict[str, Any]],
+    configs: list[dict[str, Any]],
+    now: datetime | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Evaluate every supplied config over the full cycle history.
 
     Returns {config_id: [snapshot, ...]} in chronological order. Re-evaluating
     from raw cycles keeps causal baselines exact and avoids incremental state
     drift; for a Step 0A session of a few hours this is fast (sub-second).
+    When ``now`` is supplied, cycles whose observation timestamp is beyond the
+    future-skew tolerance relative to ``now`` are excluded.
     """
-    normalized = normalize_cycles(cycles)
+    normalized = normalize_cycles(cycles, now=now)
     return {cfg["config_id"]: _evaluate_config(normalized, cfg) for cfg in configs}
 
 

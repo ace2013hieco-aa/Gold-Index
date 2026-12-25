@@ -7,6 +7,7 @@ from tests.helpers import ROOT, entry_gold, make_cycle, make_cycles  # noqa: F40
 
 from gsi.config import load_configs
 from gsi.engine import evaluate_all, normalize_cycles, validate_snapshot_invariants, warmup_diagnostics
+from gsi.timeutil import format_utc
 
 UTC = timezone.utc
 T0 = datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC)  # 09:00 EST -> overlap session
@@ -321,6 +322,79 @@ class TestQualitySuppression(unittest.TestCase):
         self.assertIn("required_set_skew_exceeded", codes)
         self.assertGreater(comp[164]["quality"]["required_set_skew_seconds"], 5.0)
         self.assertTrue(base[164]["evaluated"])  # baseline checks gold only
+
+    def test_required_set_max_source_age_suppresses_models_even_without_skew(self):
+        cycles = self._base_cycles()
+        t_last = T0 + timedelta(seconds=30 * 164)
+        stale_ts = format_utc(t_last - timedelta(seconds=100))
+        for ep in cycles[164]["endpoints"].values():
+            ep["payload"]["updatedAt"] = stale_ts
+        comp, base = self._eval(cycles)
+        for snaps in (comp, base):
+            snap = snaps[164]
+            self.assertFalse(snap["evaluated"])
+            codes = {r["code"] for r in snap["suppression_reasons"]}
+            self.assertIn("stale_source", codes)
+            self.assertIn("required_set_stale_source", codes)
+            self.assertNotIn("required_set_skew_exceeded", codes)
+            self.assertEqual(snap["quality"]["required_set_skew_seconds"], 0.0)
+            self.assertEqual(snap["quality"]["required_set_max_source_age_seconds"], 100.0)
+
+    def test_future_endpoint_timestamp_rejected_and_skew_boundary_allowed(self):
+        t_last = T0 + timedelta(seconds=30 * 164)
+        cycles = self._base_cycles()
+        cycles[164]["endpoints"]["gold_usd"]["payload"]["updatedAt"] = format_utc(
+            t_last + timedelta(seconds=30)
+        )
+        comp, base = self._eval(cycles)
+        for snaps in (comp, base):
+            self.assertFalse(snaps[164]["evaluated"])
+            codes = {r["code"] for r in snaps[164]["suppression_reasons"]}
+            self.assertIn("future_source_timestamp", codes)
+            self.assertIn("missing_endpoint", codes)
+            self.assertFalse(snaps[164]["quality"]["endpoints"]["gold_usd"]["ok"])
+        # Exactly at the 5s future-skew tolerance is allowed, never scored as
+        # current when a source is further ahead than the tolerance.
+        cycles = self._base_cycles()
+        cycles[164]["endpoints"]["gold_usd"]["payload"]["updatedAt"] = format_utc(
+            t_last + timedelta(seconds=5)
+        )
+        comp, base = self._eval(cycles)
+        self.assertTrue(base[164]["evaluated"])
+        self.assertEqual(base[164]["quality"]["endpoints"]["gold_usd"]["age_seconds"], -5.0)
+        self.assertNotIn(
+            "future_source_timestamp", {r["code"] for r in base[164]["suppression_reasons"]}
+        )
+        cycles = self._base_cycles()
+        cycles[164]["endpoints"]["gold_usd"]["payload"]["updatedAt"] = format_utc(
+            t_last + timedelta(seconds=5.001)
+        )
+        comp, base = self._eval(cycles)
+        self.assertFalse(base[164]["evaluated"])
+        self.assertIn(
+            "future_source_timestamp", {r["code"] for r in base[164]["suppression_reasons"]}
+        )
+
+    def test_future_cycles_dropped_by_normalize_and_evaluate_all(self):
+        cycles = self._base_cycles()
+        rows = [
+            {"id": i + 1, "received_at": c["cycle_received_at"],
+             "completed_at": c["cycle_completed_at"], "payload": c}
+            for i, c in enumerate(cycles)
+        ]
+        # Cycle 101 is at T0 + 30*100. Five seconds ahead is within tolerance;
+        # one millisecond beyond the tolerance is excluded.
+        at_tolerance = T0 + timedelta(seconds=30 * 100 - 5)
+        self.assertEqual(len(normalize_cycles(rows, now=at_tolerance)), 101)
+        beyond = at_tolerance - timedelta(seconds=0.001)
+        normalized = normalize_cycles(rows, now=beyond)
+        self.assertEqual(len(normalized), 100)
+        self.assertEqual(normalized[-1]["as_of"], format_utc(T0 + timedelta(seconds=30 * 99)))
+
+        evals = evaluate_all(rows, self.configs, now=at_tolerance)
+        for cid in (self.cid_comp, self.cid_base):
+            self.assertEqual(len(evals[cid]), 101, cid)
+            self.assertEqual(evals[cid][-1]["as_of"], format_utc(T0 + timedelta(seconds=30 * 100)), cid)
 
     def test_sanity_threshold_suppression(self):
         cycles = self._base_cycles()

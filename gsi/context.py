@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from . import db, providers
 from .providers import SYNTHETIC_USD_DISCLOSURE, synthetic_usd_index
-from .timeutil import format_utc, now_utc, parse_utc, to_new_york
+from .timeutil import format_utc, is_future_beyond_tolerance, now_utc, parse_utc, to_new_york
 
 TREASURY_CSV_TEMPLATE = (
     "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
@@ -376,6 +376,7 @@ def _cached_source(
     fetcher: Callable[..., dict[str, Any]],
     ttl_seconds: float,
     refresh: bool,
+    allow_fetch: bool = True,
 ) -> dict[str, Any]:
     cached = db.cache_get(conn, key)
     entry: dict[str, Any] = {
@@ -395,10 +396,43 @@ def _cached_source(
             age = (now_dt - fetched_dt).total_seconds()
             entry["fetched_at"] = format_utc(fetched_dt)
             entry["cache_age_seconds"] = age
-            if -300 <= age <= ttl_seconds:
+            if not is_future_beyond_tolerance(fetched_dt, now_dt) and age <= ttl_seconds:
                 fresh = True
         except Exception:  # noqa: BLE001
             fresh = False
+
+    if not allow_fetch:
+        # Cache-only read path for GET/read-only callers. It must never call
+        # the network fetcher, write context_cache, or commit.
+        if cached:
+            usable = fresh and not refresh
+            if usable:
+                entry.update({"status": "OK", "data": cached["value"]})
+            else:
+                reason = (
+                    "read-only request cannot refresh cached context; cached value shown as STALE"
+                    if refresh
+                    else "cached context is older than its TTL; read-only request does not fetch"
+                )
+                entry.update(
+                    {
+                        "status": "STALE",
+                        "data": cached["value"],
+                        "stale": True,
+                        "error": reason,
+                    }
+                )
+        else:
+            entry.update(
+                {
+                    "status": "UNAVAILABLE",
+                    "data": None,
+                    "stale": False,
+                    "error": "no cached context available; read-only request never fetches or writes context",
+                }
+            )
+        return entry
+
     if cached and fresh and not refresh:
         entry.update({"status": "OK", "data": cached["value"]})
         return entry
@@ -464,8 +498,15 @@ def get_context(
     refresh: bool = False,
     fetchers: dict[str, Callable[..., dict[str, Any]]] | None = None,
     ttl_overrides: dict[str, float] | None = None,
+    allow_fetch: bool = True,
 ) -> dict[str, Any]:
-    """Return cached daily/calendar context, labelled and excluded from scores."""
+    """Return cached daily/calendar context, labelled and excluded from scores.
+
+    With ``allow_fetch=False`` this is a cache-only read: it never calls a
+    network fetcher, never writes ``context_cache`` and never commits. Expired
+    or missing entries are disclosed as STALE/UNAVAILABLE. Write paths (CLI,
+    rebuild/export) keep the default fetch-and-cache behavior.
+    """
     now_dt = parse_utc(now) if now is not None else now_utc()
     fetchers_all = dict(DEFAULT_FETCHERS)
     if fetchers:
@@ -478,11 +519,13 @@ def get_context(
     entries: dict[str, dict[str, Any]] = {}
     for key in ("treasury", "frankfurter", "fomc", "bea"):
         before = db.cache_get(conn, key)
-        entries[key] = _cached_source(conn, key, now_dt, fetchers_all[key], ttls[key], refresh)
+        entries[key] = _cached_source(
+            conn, key, now_dt, fetchers_all[key], ttls[key], refresh, allow_fetch=allow_fetch
+        )
         after = db.cache_get(conn, key)
         if before != after:
             changed = True
-    if changed:
+    if changed and allow_fetch:
         conn.commit()
 
     # Decorate context entries with human-readable context metadata.

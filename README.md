@@ -23,7 +23,7 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Evidence:** per-model/horizon counts, directional agreement, Spearman rank correlation, fixed score buckets, and offline leave-one-factor-out ablation (research diagnostic only; live weights never change).
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`.
-- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 141 stdlib tests, headless-Chrome smoke/screenshot tools.
+- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 154 stdlib tests, headless-Chrome smoke/screenshot tools.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -107,10 +107,10 @@ alpha = 1 − 2^(−Δt / 5 min)              smoothed_t = alpha × raw_t + (1 �
 - **Subfeatures:** non-overlapping returns `0–5m`, `5–15m`, `15–60m` with factor-specific sub-weights (gold `0.40/0.35/0.25`, USD `0.40/0.35/0.25`, silver `0.35/0.35/0.30`).
 - **Baseline:** the 30 most recent valid strictly prior raw subfeature observations in the same coarse session class within 60 days; `min = max = 30`; MAD floor falls back to the feature-specific `scale_floor`.
 - **No neutral imputation:** any missing/rejected subfeature makes the whole factor `MISSING`; any required factor or quality failure suppresses the **entire model score** for that cycle. Missing subfeatures/factors/endpoints are disclosed with reasons. Active weights are fixed and never renormalized at runtime.
-- **Quality limits:** `max_source_age_seconds=90`, `max_cross_endpoint_skew_seconds=5`, `anchor_max_lag_seconds=90`, `max_gap_seconds=120`; finite positive payloads; composite requires all 8 endpoints, baseline requires gold only; sanity limits per subfeature reject outlier returns.
+- **Quality limits:** `max_source_age_seconds=90`, `max_cross_endpoint_skew_seconds=5`, `anchor_max_lag_seconds=90`, `max_gap_seconds=120`; finite positive payloads; composite requires all 8 endpoints, baseline requires gold only; sanity limits per subfeature reject outlier returns. Source/anchor/cycle timestamps later than a 5-second clock-skew tolerance are treated as future-dated and rejected; the required endpoint set is also checked against the max source age.
 - **Smoothing:** resets to raw on the first valid score or after gaps > 15 minutes; suppressed snapshots never update smoothing state. Raw and smoothed values are always shown separately; evidence uses `smoothed_gsi`.
 - **Sessions:** custom U.S. Eastern DST logic (no tz database), coarse time-of-day buckets — `overlap` 08–12, `new_york` 12–17, `london` 03–08, `asia` 19–03, `off_hours` 17–19, `closed` Fri 17:00–Sun 17:00 ET — with `asia`/`off_hours`/`closed` flagged low-liquidity. Not an exchange calendar; not holiday-aware.
-- **Forward outcomes:** entry at the snapshot's cycle; target `t + 15/30/60m`; exit = first stored future gold observation at/after target within 90 s; simple return; `PENDING` until the target passed and inside grace, `RESOLVED` frozen once found, `UNRESOLVED` after grace without a qualifying tick. No interpolation, no look-ahead.
+- **Forward outcomes:** entry at the snapshot's cycle; target `t + 15/30/60m`; exit = first stored future gold observation at/after target within 90 s; simple return; `PENDING` until the target passed and inside grace, `RESOLVED` frozen once found, `UNRESOLVED` after grace without a qualifying tick. No interpolation, no look-ahead. Future-dated raw cycles and snapshots beyond the 5-second skew tolerance are ignored by the evaluator, outcome resolver, evidence and dashboard at their evaluation clock.
 - **Synthetic USD basket:** official ICE USDX formula applied to the six live Gold-API per-USD FX rates, always labelled **“Synthetic USD basket — not official ICE DXY.”**
 
 The authoritative rules, tables and edge cases are in [`specifications/GSI-browser-prototype-methodology.md`](specifications/GSI-browser-prototype-methodology.md). Numeric parameters live in the two versioned JSON configs; the engine reads them from config rather than hard-coding.
@@ -183,14 +183,14 @@ Simulated exports additionally carry `mode: "SIMULATED"`, `simulated: true` and 
 - `configs/gsi-free-composite@0.1.0.json` — SHA-256 `6fc57020865bdaf464464d8a1af576ed76595672945dac12f9f1174882e1c61d`
 - `configs/gsi-momentum-baseline@0.1.0.json` — SHA-256 `ee6e31ed6bed4ed6db9e0559ac09f83364ef840cbf3c65337acbb5a6393125a7`
 
-Configs carry weights, direction, subfeature windows/weights/scale floors/sanity limits, baseline parameters, quality limits, smoothing half-life/reset, session definitions, outcome horizons/tolerance and provenance metadata. Changing methodology parameters requires a new model version and config file (update the version fields rather than editing a released version in place). A config-hash change replaces that model's snapshots and clears its outcomes; with an unchanged hash, new snapshots are appended incrementally and existing resolved outcomes stay frozen. The read cache is invalidated via committed generation counters (safe across WAL reuse/checkpoints) and never caches uncommitted reads.
+Configs carry weights, direction, subfeature windows/weights/scale floors/sanity limits, baseline parameters, quality limits, smoothing half-life/reset, session definitions, outcome horizons/tolerance and provenance metadata. Changing methodology parameters requires a new model version and config file (update the version fields rather than editing a released version in place). A config-hash change replaces that model's snapshots and clears its outcomes; with an unchanged hash, new snapshots are appended incrementally and existing resolved outcomes stay frozen. If a same-hash rebuild changes or removes a previously stored snapshot, outcomes for those changed/removed cycles are invalidated while outcomes for unchanged snapshots remain valid. The read cache is invalidated via committed generation counters (safe across WAL reuse/checkpoints) and never caches uncommitted reads.
 
 ---
 
 ## Tests, browser QA and screenshots
 
 ```sh
-# 141 standard-library unit/integration tests (temp stores only; no network required)
+# 154 standard-library unit/integration tests (temp stores only; no network required)
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Headless-Chrome visual/console smoke + screenshots against a running server
@@ -202,7 +202,7 @@ python tools/ui_screens.py http://127.0.0.1:8765/ live runtime/screens
 
 `tools/ui_smoke.py` and `tools/ui_screens.py` launch a local headless Chrome/Chromium via the Chrome DevTools Protocol (`tools/cdp_client.py`; set `CHROME_PATH` if Chrome is not auto-detected). They check history loading, section rendering, console errors, mode banners and horizontal overflow, and save section/full-page screenshots. The shipped screenshots in [`screenshots/`](screenshots/) are captures of the live and simulated dashboards (`live-*.png`, `sim-*.png`).
 
-Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression, smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing, exports, CLI and HTTP API/security headers. No test touches the real network; the running live collector is independent.
+Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. No test touches the real network; the running live collector is independent.
 
 ---
 
@@ -213,8 +213,8 @@ docker build -t gsi-step0a:0.1.0 .
 docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime gsi-step0a:0.1.0
 ```
 
-- The image runs LIVE mode inside the container, binding `0.0.0.0:8765`; the published port above is restricted to host loopback.
-- The named volume preserves the accumulated live store and raw cycles across container restarts. Without it, the container starts a fresh warm-up every run.
+- The image is pinned to `python:3.12.10-slim-bookworm` and runs as the non-root user `10001:10001`; `/app/runtime` and `/app/exports` are created writable for that user. The server runs LIVE mode inside the container, binding `0.0.0.0:8765`; publish the host port on loopback only as shown above (the API is unauthenticated, so do not publish it on untrusted networks).
+- The named volume preserves the accumulated live store and raw cycles across container restarts. Without it, the container starts a fresh warm-up every run. Mount writable volumes for `/app/exports` as well if you need host-visible exports.
 - Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`).
 - Docker is optional; the project runs directly with Python 3.12 alone. (Docker was not available in the build environment; the Dockerfile is provided as a standard, dependency-free wrapper and was not executed there.)
 
@@ -253,7 +253,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     141 stdlib unit/integration tests
+├─ tests/                     154 stdlib unit/integration tests
 ├─ tools/                     ui_smoke.py, ui_screens.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md
 ├─ data-sources/              source-register.md
@@ -265,7 +265,7 @@ gsi-step0a/
 ├─ README.md, ROADMAP.md
 ```
 
-HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`; static routes `/`, `/index.html`, `/styles.css`, `/app.js`, `/favicon.svg`, `/configs/<active-config>`. Only `GET` and `HEAD` are allowed; other methods return `405`; responses use `Cache-Control: no-store` (static: `no-cache`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a strict CSP. Internal storage keys (`_cycle_id`, `_evaluated`) are stripped from public API payloads.
+HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`; static routes `/`, `/index.html`, `/styles.css`, `/app.js`, `/favicon.svg`, `/configs/<active-config>`. Only read-only `GET` and `HEAD` are supported; other methods return JSON `405` with `Allow: GET, HEAD`. `GET /api/context?refresh=1` is rejected with JSON `400`: GET handlers never fetch context sources, write caches, resolve outcomes or commit state; cached context is reported as `OK`, `STALE` or `UNAVAILABLE`. Cache refreshes happen only through explicit local write paths (collector, rebuild, export/CLI). Unknown API routes return JSON `404`. Responses use `Cache-Control: no-store` (static: `no-cache`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a strict CSP; Python version disclosure is suppressed. Internal storage keys (`_cycle_id`, `_evaluated`) are stripped from public API payloads. CSV exports prefix string fields beginning with `=`, `+`, `-`, `@`, tab or CR with `'` to neutralize spreadsheet formulas while keeping numeric/boolean fields machine-readable.
 
 ---
 

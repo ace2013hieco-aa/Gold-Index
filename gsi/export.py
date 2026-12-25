@@ -15,6 +15,7 @@ from .outcomes import resolve_outcomes
 from .timeutil import format_utc, now_utc, parse_utc
 
 CSV_HORIZONS = (15, 30, 60)
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _csv_value(value: Any) -> str:
@@ -22,8 +23,12 @@ def _csv_value(value: Any) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, float):
-        return repr(value)
+    if isinstance(value, (int, float)):
+        return repr(value) if isinstance(value, float) else str(value)
+    if isinstance(value, str):
+        if value.startswith(CSV_FORMULA_PREFIXES):
+            return "'" + value
+        return value
     return str(value)
 
 

@@ -451,9 +451,28 @@ def persist_snapshots(conn: sqlite3.Connection, snapshots: Iterable[dict[str, An
                 to_write = tail
             else:
                 # Historical snapshots changed while the config hash stayed the
-                # same: clear stale cached reads; existing outcomes stay valid
-                # because they are tied to the unchanged config hash.
+                # same: replace them and invalidate outcomes only for cycles
+                # whose snapshot changed or disappeared. Outcomes for unchanged
+                # snapshots remain valid because the config hash is unchanged.
                 snapshots_changed = True
+                old_rows = conn.execute(
+                    "SELECT cycle_id, payload FROM snapshots WHERE config_id = ?", (config_id,)
+                ).fetchall()
+                old_payloads = {int(r["cycle_id"]): r["payload"] for r in old_rows}
+                new_payloads = {int(r[0]): r[7] for r in rows}
+                invalid_cycles = [
+                    cid for cid, old_payload in old_payloads.items()
+                    if new_payloads.get(cid) != old_payload
+                ]
+                if invalid_cycles:
+                    marks = ",".join("?" for _ in invalid_cycles)
+                    cur = conn.execute(
+                        f"DELETE FROM outcomes WHERE config_id = ? AND cycle_id IN ({marks})",
+                        [config_id, *invalid_cycles],
+                    )
+                    if cur.rowcount:
+                        cleared_outcomes += cur.rowcount
+                        outcomes_changed = True
         else:
             if old_hashes:
                 cur = conn.execute("DELETE FROM outcomes WHERE config_id = ?", (config_id,))

@@ -28,7 +28,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Real-data live exports + SHA-256 manifest | Done | `exports/live/` (see dated report for counts/hashes) |
 | Source register with context-only, excluded and rejected sources | Done | `data-sources/source-register.md`; `/api/sources` |
 | Methodology specification | Done | `specifications/GSI-browser-prototype-methodology.md` |
-| Tests and QA | Done | 141 stdlib tests passing; headless Chrome smoke/screens run; see dated report |
+| Tests and QA | Done | 154 stdlib tests passing; headless Chrome smoke/screens run; see dated report |
 | Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md` |
 | Local git repository | Initialized and committed locally with portable MinGit 2.56.1.windows.2; **no remote configured and nothing pushed** | Commit hash recorded in the delivery summary and `git log -1`; no remote URL/credentials were supplied and none was invented |
 

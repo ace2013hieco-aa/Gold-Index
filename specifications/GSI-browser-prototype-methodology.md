@@ -137,7 +137,8 @@ All limits are read from each config's `quality` block:
 
 | Check | Limit | Applies to |
 |---|---|---|
-| `max_source_age_seconds` | 90 s | Every required endpoint; measured between source timestamp and cycle evaluation instant |
+| `max_source_age_seconds` | 90 s | Every required endpoint, and the maximum across the model's full required endpoint set; measured between source timestamp and cycle evaluation instant |
+| future timestamp | 5 s skew tolerance | Source endpoint/anchor timestamps, raw cycles and snapshots later than the evaluation clock by more than 5 s are rejected as future-dated (never admitted with negative age) |
 | `max_cross_endpoint_skew_seconds` | 5 s | (a) per endpoint: newest − oldest source timestamp inside one cycle; (b) across the full required endpoint set of the model |
 | `anchor_max_lag_seconds` | 90 s | Each anchor used by a return window (cutoff − observation timestamp) |
 | `max_gap_seconds` | 120 s | Consecutive stored observations between the oldest and newest anchors inside a return window |
@@ -146,8 +147,8 @@ The composite's required endpoint set is all eight polled endpoints (`gold_usd`,
 
 Reasons recorded (each snapshot carries a `suppression_reasons` list with codes, human details, asset/factor id where applicable):
 
-- Endpoint/quality codes: `missing_endpoint`, `endpoint_error`, `invalid_payload`, `stale_source`, `source_skew`, `required_set_skew_exceeded`.
-- Anchor/return codes: `anchor_unavailable`, `anchor_stale_source`, `anchor_source_skew`, `anchor_order_invalid`, `gap_exceeded`, `non_finite_return`, `sanity_threshold_exceeded`.
+- Endpoint/quality codes: `missing_endpoint`, `endpoint_error`, `invalid_payload`, `stale_source`, `source_skew`, `required_set_skew_exceeded`, `required_set_stale_source`, `future_source_timestamp`.
+- Anchor/return codes: `anchor_unavailable`, `anchor_stale_source`, `anchor_source_skew`, `anchor_future_source_timestamp`, `anchor_order_invalid`, `gap_exceeded`, `non_finite_return`, `sanity_threshold_exceeded`.
 - Baseline codes: `insufficient_baseline`.
 
 **Suppression policy**
@@ -206,12 +207,13 @@ For every evaluated snapshot, three forward horizons are tracked from the config
 - **Prediction direction:** from `smoothed_gsi`: `> 50` BULLISH, `< 50` BEARISH, `= 50` NEUTRAL. NEUTRAL predictions and FLAT outcomes are excluded from directional agreement (`directional_hit = null`).
 - **States:** `PENDING` (target not yet reached, or inside the tolerance grace period awaiting a tick), `RESOLVED`, `UNRESOLVED` (grace period ended without a qualifying tick). Resolution is idempotent and `RESOLVED` rows are frozen. An `UNRESOLVED` row can only become resolved if a qualifying stored observation is later imported (backfill within the tolerance window).
 - **Strict forward-only rule:** outcomes are stored only for gold observations that exist at or after the target; nothing is computed before the horizon actually elapses.
+- **Future-data rejection:** raw cycles and snapshots timestamped later than the evaluation clock by more than the 5-second skew tolerance are ignored by `normalize_cycles`, `evaluate_all`, `resolve_outcomes`, `compute_evidence`, dashboard/history building and snapshot detail. A snapshot exactly at the tolerance boundary is admitted; anything beyond it is excluded, never treated as current or as a resolving tick.
 
 ---
 
 ## 8. Evidence and ablation (exploratory only)
 
-Evidence is computed from scored snapshots and their resolved 15/30/60-minute outcomes. It is descriptive, single-session, tiny-N and non-independent; no significance or predictive claim is made.
+Evidence is computed from scored snapshots and their resolved 15/30/60-minute outcomes. It is descriptive, single-session, tiny-N and non-independent; no significance or predictive claim is made. Snapshots timestamped in the future beyond the 5-second skew tolerance relative to the evaluation clock are excluded from both the horizon statistics and the offline ablation.
 
 Per model and per horizon, `/api/evidence` and `evidence.json` include:
 
@@ -241,8 +243,8 @@ Six status labels are used consistently across API, dashboard and exports:
 | `LIVE` | Real Gold-API observation currently passing quality checks and fresh (within limits). |
 | `DELAYED` | Real data that updates less frequently than intraday (e.g. ECB daily reference rates via Frankfurter). |
 | `HISTORICAL` | Official data for a prior date/period (e.g. Treasury daily yield curve; accumulated stored snapshots in history rows). |
-| `STALE` | Real data present but older than freshness limits (or cached context whose refresh failed). |
-| `UNAVAILABLE` | No verified source available; never fabricated or substituted (BLS calendar, order flow, live yields, ES/VIX). |
+| `STALE` | Real data present but older than freshness limits (or cached context whose refresh failed, or expired cached context on a read-only GET). |
+| `UNAVAILABLE` | No verified source available; never fabricated or substituted (BLS calendar, order flow, live yields, ES/VIX); on a read-only GET, no cached context is available. |
 | `SIMULATED` | Synthetic fixture for software demonstration only; never real market observations. |
 
 **Mode isolation**
@@ -285,12 +287,12 @@ Read-only JSON API on `http://127.0.0.1:8765` (default):
 | `GET /api/snapshot?cycle_id=&config_id=` | Full snapshot detail: factors, subfeatures with anchors/baselines, quality, smoothing, outcomes list. |
 | `GET /api/evidence` | Exploratory forward-outcome evidence, buckets and offline ablation. |
 | `GET /api/export?dataset=history\|latest\|evidence\|context&format=csv\|json` | Download exports; CSV only for `history`. |
-| `GET /api/context[?refresh=1]` | Context-only data (Treasury, Frankfurter, FOMC/BEA events) with cache metadata. |
+| `GET /api/context` | Context-only data (Treasury, Frankfurter, FOMC/BEA events) from cache with cache metadata, reported as `OK`/`STALE`/`UNAVAILABLE`. `?refresh=1` is rejected with JSON `400`; GET never fetches or writes. |
 | `GET /api/sources` | Source register, excluded factors, limitations. |
 | `GET /api/config` | Public (stripped) model configs and SHA-256 hashes. |
 | `GET /api/meta` | App metadata and status-label definitions. |
 
-Only `GET`/`HEAD` are supported; other methods return `405`. Unknown API routes return JSON `404`. Snapshots and API payloads strip internal storage keys (leading underscore).
+Only read-only `GET`/`HEAD` are supported. Every GET/HEAD route is side-effect free: it never calls context fetchers, writes cache entries, resolves or updates outcomes, or commits state. Context cache refreshes occur only through explicit local write paths (`collect`, `rebuild`, `export`, CLI/collector). Unsupported methods return JSON `405` with `Allow: GET, HEAD`, including `POST`/`PUT`/`DELETE`/`PATCH`/`OPTIONS`/`TRACE`/`CONNECT`. `GET /api/context?refresh=1` (or `true`/`yes`/`on`) returns JSON `400` explaining that refresh is unsupported on the read-only API. Unknown API routes return JSON `404`; redirects also carry security headers. Responses suppress Python version disclosure (`Server: GSI-Step0A/0.1.0`). Snapshots and API payloads strip internal storage keys (leading underscore). CSV exports neutralize spreadsheet-formula-like string values by prefixing `'` when a string starts with `=`, `+`, `-`, `@`, tab or CR, while numeric and boolean fields remain machine-readable.
 
 File exports (`python run.py export [--simulated]`) write eight files into `exports/live/` or `exports/simulated/`: `gsi_history.csv` (37 columns), `gsi_history.json`, `gsi_latest_dashboard.json`, `gsi_latest_snapshots.json`, `evidence.json`, `evidence_summary.md`, `context_snapshot.json`, `export_manifest.json` (byte counts and SHA-256 for each file).
 
@@ -298,7 +300,7 @@ File exports (`python run.py export [--simulated]`) write eight files into `expo
 
 ## 12. Versioning and reproducibility
 
-- Every scored snapshot stores its config's `config_id` and `config_sha256`; changing a config invalidates and clears stored outcomes for that config on rebuild so evidence is never silently mixed across rules.
+- Every scored snapshot stores its config's `config_id` and `config_sha256`; changing a config invalidates and clears stored outcomes for that config on rebuild so evidence is never silently mixed across rules. With an unchanged config hash, newly appended snapshots preserve existing outcomes; if a rebuild changes or removes a previously stored snapshot, outcomes for only those changed/removed cycles are invalidated.
 - `python run.py rebuild [--simulated]` recomputes all snapshots and outcomes deterministically from raw stored cycles.
 - Raw poll cycles are stored verbatim (deduplicated by canonical payload hash) with source timestamps; `import-raw` and `collect` are idempotent.
 - Simulation is deterministic for a given `(seed, minutes, end)` and isolated to the simulated store.

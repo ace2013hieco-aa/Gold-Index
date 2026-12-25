@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import db
-from .timeutil import format_utc, now_utc, parse_utc
+from .timeutil import format_utc, is_future_beyond_tolerance, now_utc, parse_utc
 
 
 def _clean(value: float | None, digits: int = 10) -> float | None:
@@ -46,7 +46,7 @@ def resolve_outcomes(conn, configs: list[dict[str, Any]], now: datetime | None =
     gold_values: list[float] = []
     cycle_asset_values: dict[int, dict[str, float]] = {}
     for cyc in normalized:
-        if cyc["ts"] > now:
+        if is_future_beyond_tolerance(cyc["ts"], now):
             continue
         vals: dict[str, float] = {}
         for asset, obs in cyc["assets"].items():
@@ -69,6 +69,9 @@ def resolve_outcomes(conn, configs: list[dict[str, Any]], now: datetime | None =
     for snap in snapshots:
         if not snap.get("_evaluated") or snap.get("smoothed_gsi") is None or snap.get("raw_gsi") is None:
             continue
+        as_of = parse_utc(snap["as_of"])
+        if is_future_beyond_tolerance(as_of, now):
+            continue
         config_id = snap["config_id"]
         cfg = cfg_by_id.get(config_id)
         if not cfg:
@@ -77,7 +80,6 @@ def resolve_outcomes(conn, configs: list[dict[str, Any]], now: datetime | None =
         horizons = [int(h) for h in evidence["horizons_minutes"]]
         tolerance = float(evidence["resolution_tolerance_seconds"])
         cycle_id = int(snap["_cycle_id"])
-        as_of = parse_utc(snap["as_of"])
         entry_price = cycle_asset_values.get(cycle_id, {}).get(evidence.get("forward_price_asset", "gold_usd"))
         if entry_price is None:
             continue

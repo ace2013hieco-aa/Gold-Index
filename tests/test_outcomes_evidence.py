@@ -18,6 +18,7 @@ from gsi.evidence import (
 )
 from gsi.outcomes import resolve_outcomes
 from gsi.simulate import create_simulated_database
+from gsi.timeutil import format_utc
 
 UTC = timezone.utc
 T0 = datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC)
@@ -140,6 +141,25 @@ class OutcomeTestBase(unittest.TestCase):
         return dict(row) if row else None
 
 
+def append_future_snapshot(conn, future_ts: datetime) -> tuple[int, dict[str, int]]:
+    """Append a raw cycle and a valid evaluated snapshot dated in the future."""
+    cycle = make_cycle(future_ts, 3650.0, 42.0, dict(BASE_FX))
+    future_cid, inserted = db.insert_raw_cycle(conn, cycle, source="test")
+    if not inserted:
+        raise AssertionError("future cycle was not inserted")
+    conn.commit()
+    existing = db.load_snapshots(conn, [CID_COMP])
+    payloads = [
+        {k: v for k, v in snap.items() if k not in ("_cycle_id", "_evaluated")}
+        for snap in existing
+    ]
+    future_snap = dict(payloads[-1])
+    future_snap["cycle_id"] = future_cid
+    future_snap["as_of"] = format_utc(future_ts)
+    summary = db.persist_snapshots(conn, payloads + [future_snap])
+    return future_cid, summary
+
+
 class TestOutcomeResolution(OutcomeTestBase):
     def test_initial_state_is_pending_with_target_not_reached(self):
         oc = self.outcome(15)
@@ -257,6 +277,26 @@ class TestOutcomeResolution(OutcomeTestBase):
             self.assertAlmostEqual(oc["forward_return"], prices[h] / self.entry - 1.0, places=9)
             self.assertEqual(oc["outcome_direction"], "UP" if prices[h] > self.entry else "DOWN")
 
+    def test_future_snapshot_is_ignored_until_clock_reaches_it(self):
+        future_ts = BASE_END + timedelta(hours=2)
+        future_cid, summary = append_future_snapshot(self.conn, future_ts)
+        self.assertEqual(summary, {"snapshots_written": 1, "outcomes_cleared": 0})
+        resolve_outcomes(self.conn, self.configs, now=BASE_END)
+        rows = [
+            o for o in db.load_outcomes(self.conn, [CID_COMP, CID_BASE])
+            if int(o["cycle_id"]) == future_cid
+        ]
+        self.assertEqual(rows, [])
+        # At/after its observation timestamp the stored snapshot is visible
+        # and produces its three pending horizon rows.
+        resolve_outcomes(self.conn, self.configs, now=future_ts)
+        rows = [
+            o for o in db.load_outcomes(self.conn, [CID_COMP])
+            if int(o["cycle_id"]) == future_cid
+        ]
+        self.assertEqual(sorted(o["horizon_minutes"] for o in rows), [15, 30, 60])
+        self.assertTrue(all(o["resolution_status"] == "PENDING" for o in rows))
+
     def test_flat_outcome_excluded_from_directional_stats(self):
         self.add_tick(self.target15 + timedelta(seconds=10), self.entry)
         resolve_outcomes(self.conn, self.configs, now=self.target15 + timedelta(seconds=120))
@@ -343,6 +383,29 @@ class TestEvidenceEndToEnd(unittest.TestCase):
                 self.assertIn("Offline leave-one-factor-out ablation", md)
                 self.assertIn("No predictive claim", md.replace("no predictive claim", "No predictive claim"))
                 self.assertIn("not statistically independent", md)
+            finally:
+                conn.close()
+
+    def test_future_snapshot_excluded_from_evidence_and_ablation(self):
+        # OutcomeTestBase-style live store with 160 cycles ending at BASE_END.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = db.connect(Path(tmp) / "runtime" / "live.sqlite3", mode=db.MODE_LIVE)
+            try:
+                for cyc in make_cycles(160, start=T0, vary=True):
+                    db.insert_raw_cycle(conn, cyc, source="test")
+                conn.commit()
+                pipeline.rebuild_state(conn, self.configs, now=BASE_END)
+                before = compute_evidence(conn, self.configs, now=BASE_END, resolve=False)
+                self.assertEqual(before["models"][CID_COMP]["horizons"]["15"]["scored_n"], 10)
+                future_ts = BASE_END + timedelta(hours=2)
+                future_cid, summary = append_future_snapshot(conn, future_ts)
+                self.assertEqual(summary, {"snapshots_written": 1, "outcomes_cleared": 0})
+                after = compute_evidence(conn, self.configs, now=BASE_END, resolve=False)
+                self.assertEqual(after["models"], before["models"])
+                self.assertEqual(after["ablation"], before["ablation"])
+                later = compute_evidence(conn, self.configs, now=future_ts, resolve=False)
+                self.assertEqual(later["models"][CID_COMP]["horizons"]["15"]["scored_n"], 11)
             finally:
                 conn.close()
 

@@ -1,7 +1,10 @@
 import csv
+import hashlib
+import http.client
 import io
 import json
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
@@ -14,6 +17,7 @@ from pathlib import Path
 
 from tests.helpers import FAKE_CONTEXT_FETCHERS, ROOT, make_cycles
 
+from gsi import context as context_mod
 from gsi import db, pipeline, server as server_mod
 from gsi.config import load_configs
 from gsi.dashboard import display_status_for_snapshot
@@ -25,10 +29,24 @@ CID_COMP = "gsi-free-composite@0.1.0"
 CID_BASE = "gsi-momentum-baseline@0.1.0"
 
 
+def counting_fetchers(fetchers):
+    """Wrap offline fetchers so tests can prove GETs never call them."""
+    calls = []
+
+    def wrap(name, fn):
+        def wrapped(now=None):
+            calls.append(name)
+            return fn(now)
+        return wrapped
+
+    return calls, {k: wrap(k, v) for k, v in fetchers.items()}
+
+
 class ServerBase:
     """Mixin: temp project root (copied configs + web) and a live HTTP server."""
 
     mode = "live"
+    now0: datetime
 
     @classmethod
     def _prepare_root(cls):
@@ -40,8 +58,14 @@ class ServerBase:
 
     @classmethod
     def _start_server(cls):
+        fetchers = getattr(cls, "server_fetchers", FAKE_CONTEXT_FETCHERS)
         cls.server = server_mod.create_server(
-            cls.root, cls.mode, host="127.0.0.1", port=0, context_fetchers=FAKE_CONTEXT_FETCHERS
+            cls.root,
+            cls.mode,
+            host="127.0.0.1",
+            port=0,
+            context_fetchers=fetchers,
+            now_fn=lambda: cls.now0,
         )
         cls.port = cls.server.server_address[1]
         cls.base = f"http://127.0.0.1:{cls.port}"
@@ -72,7 +96,10 @@ class ServerBase:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return resp.status, dict(resp.headers.items()), resp.read()
         except urllib.error.HTTPError as exc:
-            return exc.code, dict(exc.headers.items()), exc.read()
+            try:
+                return exc.code, dict(exc.headers.items()), exc.read()
+            finally:
+                exc.close()
 
     def get_json(self, path):
         status, headers, body = self.request(path)
@@ -80,6 +107,42 @@ class ServerBase:
         self.assertTrue(headers.get("Content-Type", "").startswith("application/json"))
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         return json.loads(body.decode("utf-8"))
+
+    def assert_security_headers(self, headers):
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+
+    def db_state(self):
+        """Content digest for the four state tables and meta, read directly."""
+        path = db.paths_for_mode(self.root, self.mode)["db"]
+        conn = sqlite3.connect(str(path))
+        try:
+            state = {}
+            for table in ("raw_cycles", "snapshots", "outcomes", "context_cache"):
+                rows = conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                digest = hashlib.sha256(
+                    json.dumps(rows, default=str, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()
+                state[table] = (len(rows), digest)
+            meta = conn.execute("SELECT key, value FROM meta ORDER BY key").fetchall()
+            state["meta"] = meta
+            return state
+        finally:
+            conn.close()
+
+    @staticmethod
+    def seed_context_cache(root: Path, mode: str, now_dt: datetime) -> None:
+        """Populate context_cache through the explicit write path (not via GET)."""
+        path = db.paths_for_mode(root, mode)["db"]
+        conn = db.connect(path, mode=mode)
+        try:
+            context_mod.get_context(
+                conn, now=now_dt, fetchers=FAKE_CONTEXT_FETCHERS, refresh=True
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 class TestSimulatedServer(ServerBase, unittest.TestCase):
@@ -89,11 +152,16 @@ class TestSimulatedServer(ServerBase, unittest.TestCase):
     def setUpClass(cls):
         cls._prepare_root()
         # Pinned to a Wednesday 08:15-11:05 ET window (single 'overlap' session)
-        # so scored counts do not depend on the wall-clock time the suite runs.
+        # and a fixed server clock so scored counts never depend on wall time.
+        cls.now0 = datetime(2026, 12, 25, 18, 0, 0, tzinfo=UTC)
         end = datetime(2026, 12, 23, 16, 5, 0, tzinfo=timezone.utc)
-        summary = create_simulated_database(cls.root, cls.configs, end=end, minutes=170, seed=7)
+        summary = create_simulated_database(
+            cls.root, cls.configs, end=end, minutes=170, seed=7, now=cls.now0
+        )
         cls.sim_cycles = summary["cycles"]
         cls.sim_summary = summary
+        cls.seed_context_cache(cls.root, cls.mode, cls.now0)
+        cls.fetch_calls, cls.server_fetchers = counting_fetchers(FAKE_CONTEXT_FETCHERS)
         cls._start_server()
 
     @classmethod
@@ -155,21 +223,85 @@ class TestSimulatedServer(ServerBase, unittest.TestCase):
         status, headers, body = self.request("/api/dashboard", method="POST")
         self.assertEqual(status, 405)
         self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assertEqual(headers.get("Allow"), "GET, HEAD")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assert_security_headers(headers)
         payload = json.loads(body.decode("utf-8"))
         self.assertFalse(payload["ok"])
         self.assertIn("POST is not supported", payload["error"])
+        self.assertIn("read-only", payload["error"])
+        for method in ("PUT", "DELETE", "PATCH", "OPTIONS"):
+            with self.subTest(method=method):
+                status, headers, body = self.request("/api/dashboard", method=method)
+                self.assertEqual(status, 405)
+                self.assertTrue(headers["Content-Type"].startswith("application/json"))
+                self.assertEqual(headers.get("Allow"), "GET, HEAD")
+                self.assert_security_headers(headers)
+                payload = json.loads(body.decode("utf-8"))
+                self.assertFalse(payload["ok"])
+                self.assertIn(f"{method} is not supported", payload["error"])
+        for method in ("TRACE", "CONNECT"):
+            with self.subTest(method=method):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+                try:
+                    conn.request(method, "/api/health")
+                    resp = conn.getresponse()
+                    body = resp.read()
+                    headers = dict(resp.getheaders())
+                    self.assertEqual(resp.status, 405)
+                finally:
+                    conn.close()
+                self.assertEqual(headers.get("Allow"), "GET, HEAD")
+                self.assert_security_headers(headers)
+                payload = json.loads(body.decode("utf-8"))
+                self.assertIn(f"{method} is not supported", payload["error"])
         status, headers, body = self.request("/api/health", method="HEAD")
         self.assertEqual(status, 200)
         self.assertEqual(body, b"")
         self.assertGreater(int(headers["Content-Length"]), 10)
+        self.assert_security_headers(headers)
+        status, headers, body = self.request("/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Server"), "GSI-Step0A/0.1.0")
+        self.assertNotIn("Python", headers.get("Server", ""))
+        self.assertIsNone(headers.get("X-Powered-By"))
 
     def test_unknown_api_endpoint_returns_json_404(self):
         status, headers, body = self.request("/api/nope")
         self.assertEqual(status, 404)
         self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assert_security_headers(headers)
         payload = json.loads(body.decode("utf-8"))
         self.assertFalse(payload["ok"])
         self.assertIn("unknown API endpoint", payload["error"])
+
+    def test_get_endpoints_are_read_only(self):
+        first = self.get_json("/api/history?page_size=1")["rows"][0]
+        before_state = self.db_state()
+        calls_before = len(self.fetch_calls)
+        paths = [
+            "/api/health",
+            "/api/dashboard",
+            "/api/history?page_size=5",
+            "/api/evidence",
+            "/api/context",
+            f"/api/snapshot?cycle_id={first['cycle_id']}&config_id={first['config_id']}",
+            "/api/export?dataset=latest&format=json",
+            "/api/export?dataset=history&format=csv",
+            "/api/export?dataset=evidence&format=json",
+            "/api/export?dataset=context&format=json",
+            "/api/sources",
+            "/api/config",
+            "/api/meta",
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                status, headers, body = self.request(path)
+                self.assertEqual(status, 200, body[:200])
+                self.assert_security_headers(headers)
+        self.assertEqual(self.fetch_calls[calls_before:], [])
+        self.assertEqual(self.db_state(), before_state)
 
     # ---- meta routes -----------------------------------------------------
     def test_health(self):
@@ -521,14 +653,35 @@ class TestSimulatedServer(ServerBase, unittest.TestCase):
         ctx = self.get_json("/api/context")
         self.assertTrue(ctx["excluded_from_score"])
         self.assertEqual(ctx["treasury"]["status"], "OK")
+        self.assertEqual(ctx["treasury"]["cache_age_seconds"], 0.0)
         self.assertEqual(ctx["frankfurter"]["provenance_label"], "DELAYED")
         self.assertEqual(ctx["events"]["fomc"]["provenance_label"], "SCHEDULED")
         self.assertEqual([e["relation"] for e in ctx["events"]["fomc"]["events"]], ["RECENT", "UPCOMING"])
         unavail = {u["id"]: u for u in ctx["events"]["unavailable"]}
         self.assertIn("cpi_nfp_calendar", unavail)
-        ctx2 = self.get_json("/api/context?refresh=1")
+        # GET refresh is rejected with 400, never fetches or writes cache.
+        before_state = self.db_state()
+        calls_before = len(self.fetch_calls)
+        status, headers, body = self.request("/api/context?refresh=1")
+        self.assertEqual(status, 400)
+        self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assert_security_headers(headers)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertFalse(payload["ok"])
+        self.assertIn("read-only", payload["error"])
+        self.assertIn("refresh=1 is not supported", payload["error"])
+        self.assertEqual(self.fetch_calls[calls_before:], [])
+        self.assertEqual(self.db_state(), before_state)
+        for bad in ("true", "yes", "on"):
+            status, _, _ = self.request(f"/api/context?refresh={bad}")
+            self.assertEqual(status, 400, bad)
+        # Ordinary cached reads still work and remain untouched.
+        ctx2 = self.get_json("/api/context")
         self.assertEqual(ctx2["treasury"]["status"], "OK")
         self.assertEqual(ctx2["treasury"]["cache_age_seconds"], 0.0)
+        self.assertEqual(self.fetch_calls[calls_before:], [])
+        self.assertEqual(self.db_state(), before_state)
 
 
 class TestLiveServer(ServerBase, unittest.TestCase):
@@ -537,7 +690,7 @@ class TestLiveServer(ServerBase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._prepare_root()
-        cls.now0 = now_utc()
+        cls.now0 = datetime(2026, 12, 23, 18, 0, 0, tzinfo=UTC)
         # 165 cycles ending 10 seconds before now0: 30 samples beyond the 60m
         # window for 30 prior ticks -> 15 scored snapshots per model, all recent.
         start = cls.now0 - timedelta(seconds=30 * 165) + timedelta(seconds=20)
@@ -550,11 +703,20 @@ class TestLiveServer(ServerBase, unittest.TestCase):
                 db.insert_raw_cycle(conn, cyc, source="unit-test")
             conn.commit()
             cls.rebuild = pipeline.rebuild_state(conn, cls.configs, now=cls.now0)
+            context_mod.get_context(
+                conn, now=cls.now0, fetchers=FAKE_CONTEXT_FETCHERS, refresh=True
+            )
+            conn.commit()
         finally:
             conn.close()
         # Also create a simulated store beside it to prove live never falls back.
         cls.sim_summary = create_simulated_database(
-            cls.root, cls.configs, end=cls.now0 - timedelta(hours=4), minutes=160, seed=99
+            cls.root,
+            cls.configs,
+            end=cls.now0 - timedelta(hours=4),
+            minutes=160,
+            seed=99,
+            now=cls.now0,
         )
         cls._start_server()
 
@@ -686,6 +848,200 @@ class TestLiveServer(ServerBase, unittest.TestCase):
         self.assertAlmostEqual(snap["outcomes"]["60"]["entry_price"], self.last_gold, places=6)
 
 
+class TestReadOnlyGetServer(ServerBase, unittest.TestCase):
+    """GET endpoints must never fetch context, write cache, or resolve outcomes."""
+
+    mode = "live"
+
+    @classmethod
+    def setUpClass(cls):
+        cls._prepare_root()
+        build_now = datetime(2026, 12, 23, 15, 19, 40, tzinfo=UTC)
+        start = build_now - timedelta(seconds=30 * 165) + timedelta(seconds=10)
+        cycles = make_cycles(165, start=start, vary=True)
+        conn = db.connect(cls.root / "runtime" / "live.sqlite3", mode=db.MODE_LIVE)
+        try:
+            for cyc in cycles:
+                db.insert_raw_cycle(conn, cyc, source="unit-test")
+            conn.commit()
+            pipeline.rebuild_state(conn, cls.configs, now=build_now)
+        finally:
+            conn.close()
+        # Advance the server clock well past every outcome target: a
+        # side-effecting GET resolver would rewrite stored PENDING outcomes.
+        cls.build_now = build_now
+        cls.now0 = build_now + timedelta(hours=2)
+        cls.fetch_calls, cls.server_fetchers = counting_fetchers(FAKE_CONTEXT_FETCHERS)
+        cls._start_server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._stop_server()
+
+    def test_get_paths_never_fetch_write_cache_or_resolve_outcomes(self):
+        before = self.db_state()
+        outcomes_before = before["outcomes"][0]
+        cache_before = before["context_cache"][0]
+        calls_before = len(self.fetch_calls)
+
+        ctx = self.get_json("/api/context")
+        self.assertEqual(ctx["treasury"]["status"], "UNAVAILABLE")
+        self.assertIsNone(ctx["treasury"]["data"])
+        self.assertIn("read-only", ctx["treasury"]["error"])
+        self.assertEqual(ctx["frankfurter"]["status"], "UNAVAILABLE")
+        self.assertEqual(ctx["events"]["status"], "UNAVAILABLE")
+
+        dash = self.get_json("/api/dashboard")
+        self.assertEqual(dash["mode"], "LIVE")
+        self.assertEqual(dash["context"]["treasury"]["status"], "UNAVAILABLE")
+        self.assertEqual(dash["context"]["events"]["status"], "UNAVAILABLE")
+
+        for path in (
+            "/api/health",
+            "/api/history?page_size=200",
+            "/api/evidence",
+            "/api/export?dataset=latest&format=json",
+            "/api/export?dataset=history&format=csv",
+            "/api/export?dataset=history&format=json",
+            "/api/export?dataset=evidence&format=json",
+            "/api/export?dataset=context&format=json",
+            "/api/sources",
+            "/api/config",
+            "/api/meta",
+        ):
+            with self.subTest(path=path):
+                status, headers, body = self.request(path)
+                self.assertEqual(status, 200, body[:200])
+                self.assert_security_headers(headers)
+
+        # Stored outcomes stay exactly as written by rebuild (all PENDING;
+        # resolving at the later server clock would have changed them).
+        h = self.get_json(f"/api/history?model={CID_COMP}&status=scored&page_size=200")
+        self.assertEqual(h["total"], 15)
+        for row in h["rows"]:
+            for hkey in ("15", "30", "60"):
+                oc = row["outcomes"][hkey]
+                self.assertEqual(oc["resolution_status"], "PENDING")
+                self.assertEqual(oc["resolution_reason"], "target_not_reached")
+        ev = self.get_json("/api/evidence")
+        for cid, model in ev["models"].items():
+            for hkey in ("15", "30", "60"):
+                s = model["horizons"][hkey]
+                self.assertEqual(s["scored_n"], 15, f"{cid} {hkey}")
+                self.assertEqual(s["pending_n"], 15, f"{cid} {hkey}")
+                self.assertEqual(s["resolved_n"], 0, f"{cid} {hkey}")
+                self.assertEqual(s["unresolved_n"], 0, f"{cid} {hkey}")
+        self.assertEqual(len(self.fetch_calls), calls_before)
+        self.assertEqual(self.db_state(), before)
+        self.assertEqual(self.db_state()["outcomes"][0], outcomes_before)
+        self.assertEqual(self.db_state()["context_cache"][0], cache_before)
+
+        # Refresh via GET is refused and remains side-effect free.
+        status, headers, body = self.request("/api/context?refresh=1")
+        self.assertEqual(status, 400)
+        self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assert_security_headers(headers)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertFalse(payload["ok"])
+        self.assertIn("read-only", payload["error"])
+        self.assertEqual(len(self.fetch_calls), calls_before)
+        self.assertEqual(self.db_state(), before)
+
+
+class TestFutureDataServer(ServerBase, unittest.TestCase):
+    """Future-dated cycles/snapshots are hidden or rejected by read routes."""
+
+    mode = "live"
+
+    @classmethod
+    def setUpClass(cls):
+        cls._prepare_root()
+        cls.t0 = datetime(2026, 12, 23, 14, 0, 0, tzinfo=UTC)
+        cycles = make_cycles(160, start=cls.t0, vary=True)
+        base_end = cls.t0 + timedelta(seconds=30 * 159)
+        conn = db.connect(cls.root / "runtime" / "live.sqlite3", mode=db.MODE_LIVE)
+        try:
+            for cyc in cycles:
+                db.insert_raw_cycle(conn, cyc, source="unit-test")
+            conn.commit()
+            pipeline.rebuild_state(conn, cls.configs, now=base_end)
+            # Server clock is 100 cycles in: cycles 101..160 and their
+            # evaluated snapshots are future-dated relative to this instant.
+            cls.now0 = cls.t0 + timedelta(seconds=30 * 100)
+            context_mod.get_context(
+                conn, now=cls.now0, fetchers=FAKE_CONTEXT_FETCHERS, refresh=True
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        cls._start_server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._stop_server()
+
+    def test_dashboard_history_snapshot_and_evidence_reject_future(self):
+        now_s = format_utc(self.now0)
+        d = self.get_json("/api/dashboard")
+        self.assertEqual(d["generated_at"], now_s)
+        self.assertEqual(d["mode"], "LIVE")
+        self.assertEqual(d["cycles"]["count"], 101)
+        self.assertEqual(d["cycles"]["last_cycle_utc"], now_s)
+        self.assertEqual(d["cycles"]["latest_cycle_age_seconds"], 0.0)
+        self.assertEqual(len(d["series"]["gold"]), 101)
+        self.assertEqual(d["series"]["gold"][-1]["t"], now_s)
+        for m in d["models"]:
+            self.assertEqual(m["observation_count"], 101)
+            self.assertEqual(m["scored_count"], 0)
+            self.assertEqual(m["suppressed_count"], 101)
+            self.assertEqual(m["latest"]["as_of"], now_s)
+            self.assertTrue(m["suppressed_marker"] if "suppressed_marker" in m else m["latest"]["suppressed"])
+            self.assertEqual(m["latest_status"]["display_status"], "UNAVAILABLE")
+            self.assertEqual(len(d["series"]["models"][m["config_id"]]), 101)
+        self.assertEqual(d["headline_status"]["display_status"], "UNAVAILABLE")
+        self.assertEqual(d["context"]["treasury"]["status"], "OK")
+
+        h1 = self.get_json("/api/history?page_size=200")
+        h2 = self.get_json("/api/history?page_size=200&page=2")
+        self.assertEqual(h1["total"], 202)
+        self.assertEqual(h1["generated_at"], now_s)
+        rows = h1["rows"] + h2["rows"]
+        self.assertEqual(len(rows), 202)
+        self.assertTrue(all(r["as_of"] <= now_s for r in rows))
+        self.assertTrue(all(r["evaluation_status"] == "SUPPRESSED" for r in rows))
+
+        # Direct future snapshot requests are rejected as not found; the
+        # boundary observation at now_s remains available (suppressed/warm-up).
+        for cid in (102, 160):
+            status, headers, body = self.request(
+                f"/api/snapshot?cycle_id={cid}&config_id={CID_COMP}"
+            )
+            self.assertEqual(status, 404, cid)
+            self.assertTrue(headers["Content-Type"].startswith("application/json"))
+            self.assert_security_headers(headers)
+            self.assertIn("snapshot not found", json.loads(body)["error"])
+        snap = self.get_json(f"/api/snapshot?cycle_id=101&config_id={CID_COMP}")
+        self.assertEqual(snap["as_of"], now_s)
+        self.assertFalse(snap["evaluated"])
+
+        ev = self.get_json("/api/evidence")
+        self.assertEqual(ev["generated_at"], now_s)
+        for cid, model in ev["models"].items():
+            for hkey in ("15", "30", "60"):
+                s = model["horizons"][hkey]
+                self.assertEqual(s["scored_n"], 0, f"{cid} {hkey}")
+                self.assertEqual(s["resolved_n"], 0, f"{cid} {hkey}")
+                self.assertEqual(s["pending_n"], 0, f"{cid} {hkey}")
+                self.assertEqual(s["unresolved_n"], 0, f"{cid} {hkey}")
+        for omitted, per_h in ev["ablation"]["models"][CID_COMP].items():
+            for hkey, stats in per_h.items():
+                self.assertEqual(stats["resolved_n"], 0, f"{omitted} {hkey}")
+
+        latest = self.get_json("/api/export?dataset=latest&format=json")
+        self.assertEqual(latest["cycles"]["count"], 101)
+        self.assertEqual(len(latest["series"]["gold"]), 101)
+
+
 class TestDisplayStatus(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -715,7 +1071,11 @@ class TestDisplayStatus(unittest.TestCase):
         self.assertTrue(display_status_for_snapshot(self._eval_snap(self.now - timedelta(days=300)), self.cfg, "simulated", self.now)["current"])
 
     def test_suppressed_reasons_map_to_stale_or_unavailable(self):
-        for code in ("stale_source", "source_skew", "required_set_skew_exceeded", "anchor_stale_source", "anchor_source_skew"):
+        for code in (
+            "stale_source", "source_skew", "required_set_skew_exceeded",
+            "required_set_stale_source", "future_source_timestamp",
+            "anchor_stale_source", "anchor_source_skew", "anchor_future_source_timestamp",
+        ):
             snap = {"as_of": format_utc(self.now - timedelta(seconds=10)), "evaluated": False, "smoothed_gsi": None,
                     "suppression_reasons": [{"code": code}]}
             res = display_status_for_snapshot(snap, self.cfg, "live", self.now)
@@ -729,6 +1089,18 @@ class TestDisplayStatus(unittest.TestCase):
             self.assertIn("UNAVAILABLE", res["explanation"])
         none_res = display_status_for_snapshot(None, self.cfg, "live", self.now)
         self.assertEqual(none_res["display_status"], "UNAVAILABLE")
+
+    def test_future_snapshot_is_rejected_but_tolerance_boundary_allowed(self):
+        future = display_status_for_snapshot(
+            self._eval_snap(self.now + timedelta(seconds=30)), self.cfg, "live", self.now
+        )
+        self.assertEqual((future["display_status"], future["current"]), ("UNAVAILABLE", False))
+        self.assertIn("future", future["explanation"].lower())
+        within = display_status_for_snapshot(
+            self._eval_snap(self.now + timedelta(seconds=5)), self.cfg, "live", self.now
+        )
+        self.assertEqual((within["display_status"], within["current"]), ("LIVE", True))
+        self.assertIn("0s old", within["explanation"])
 
 
 if __name__ == "__main__":

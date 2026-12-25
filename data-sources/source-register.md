@@ -29,7 +29,7 @@ This register records what is used, what is explicitly context-only, what was re
 
 ## 2. Context-only sources (never enter the live GSI score)
 
-These are fetched server-side, cached in SQLite with a 6–12 hour TTL (or refreshed on demand), and shown on the dashboard with explicit provenance labels. None is used in the live score, factor calculation, or forward-outcome statistics.
+These are fetched server-side, cached in SQLite with a 6–12 hour TTL (refreshed through explicit local write paths such as the collector/rebuild/export CLI), and shown on the dashboard with explicit provenance labels. Browser GET endpoints are read-only and never fetch or mutate the cache. None is used in the live score, factor calculation, or forward-outcome statistics.
 
 | Provider | Role | Status label | URL | Notes / access |
 |---|---|---|---|---|
@@ -79,7 +79,7 @@ Discovery was performed only through ordinary HTTP requests and public documenta
 - **Live collector cadence:** one poll cycle at `:15` and `:45` UTC (every 30 s), aligning at least in part with the provider's ~30 s update cadence. Each cycle makes 8 sequential GETs with a 0.25 s gap (≈ 4 requests/s while active, zero between polls), under the provider's 6 req/s guidance. No parallel request bursts are used against the provider.
 - **Cycle timestamps:** `cycle_received_at` is stamped before fetching; `cycle_completed_at` is stamped after the last endpoint returns. Both are stored with each raw cycle.
 - **No silent fill:** a failed endpoint is stored as `ok=false` in the raw cycle and causes quality failure for any model requiring it. No value is carried forward, interpolated, or filled from a different source.
-- **Context cache TTLs:** Treasury 6 h, Frankfurter 6 h, FOMC 12 h, BEA 12 h. Context is refreshed lazily when expired; `?refresh=1` forces a refresh (subject to normal upstream availability).
+- **Context cache TTLs:** Treasury 6 h, Frankfurter 6 h, FOMC 12 h, BEA 12 h. Context is refreshed through explicit local write paths (collector/rebuild/export/CLI) when expired. Browser GET endpoints are read-only: `/api/context` serves cached data as `OK`/`STALE`/`UNAVAILABLE`, and `?refresh=1` is rejected with JSON `400`.
 - **No UI third-party requests:** the browser app loads only local static files with a strict `Content-Security-Policy` (`default-src 'self'`); no CDN, web fonts, analytics, or external images.
 - **No paid/keyed sources:** no API keys or credentials are stored or read anywhere in the project.
 
@@ -92,7 +92,7 @@ Discovery was performed only through ordinary HTTP requests and public documenta
 | `LIVE` | Real Gold-API observation currently passing quality checks and fresh within the configured 90-second limit. |
 | `DELAYED` | Real source with known slower cadence (e.g. daily ECB rates via Frankfurter); context only, never in the live score. |
 | `HISTORICAL` | Stored older observation, prior-day official daily data, or historical row in the observation browser; not a current live reading. |
-| `STALE` | Real data exists but freshness/skew checks failed, or cached context refresh failed; affected score is suppressed and not shown as live. |
+| `STALE` | Real data exists but freshness/skew checks failed, cached context refresh failed, or cached context is expired on a read-only GET; affected score is suppressed and not shown as live. |
 | `UNAVAILABLE` | Missing required history, baseline or input, or a source that is blocked/not usable; no invention or substitution. |
 | `SIMULATED` | Synthetic demonstration fixture stored only in the isolated simulated database; never real market observations. |
 | `SCHEDULED` | Official forward-looking calendar events (FOMC, BEA) in context panels. |

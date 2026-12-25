@@ -234,6 +234,39 @@ class TestRawCycleStorage(unittest.TestCase):
         )
         self.assertEqual(len(db.load_outcomes(self.conn, [CID_COMP])), 1)
 
+    def test_persist_snapshots_invalidates_changed_and_removed_snapshot_outcomes(self):
+        cycles = make_cycles(3, start=T0, vary=True)
+        ids = []
+        for cyc in cycles:
+            row_id, inserted = db.insert_raw_cycle(self.conn, cyc, source="test")
+            self.assertTrue(inserted)
+            ids.append(row_id)
+        self.conn.commit()
+        snap_a = self._snapshot(ids[0], format_utc(T0), raw=55.0, smoothed=54.0)
+        snap_b = self._snapshot(ids[1], format_utc(T0 + timedelta(seconds=30)), raw=56.0, smoothed=55.0)
+        snap_c = self._snapshot(ids[2], format_utc(T0 + timedelta(seconds=60)), raw=57.0, smoothed=56.0)
+        db.persist_snapshots(self.conn, [snap_a, snap_b, snap_c])
+        db.upsert_outcomes(
+            self.conn,
+            [self._outcome_row(ids[0]), self._outcome_row(ids[1]), self._outcome_row(ids[2])],
+        )
+        self.conn.commit()
+        outcomes_gen = int(db.get_meta(self.conn, "outcomes_generation"))
+        snapshots_gen = int(db.get_meta(self.conn, "snapshots_generation"))
+
+        # Same config hash: cycle b's snapshot payload changed and cycle c was
+        # removed. Their outcomes are invalidated; cycle a's remains valid.
+        snap_b2 = self._snapshot(ids[1], format_utc(T0 + timedelta(seconds=30)), raw=66.0, smoothed=65.0)
+        changed = db.persist_snapshots(self.conn, [snap_a, snap_b2])
+        self.assertEqual(changed, {"snapshots_written": 2, "outcomes_cleared": 2})
+        remaining = db.load_outcomes(self.conn, [CID_COMP])
+        self.assertEqual([r["cycle_id"] for r in remaining], [ids[0]])
+        self.assertEqual(
+            [s["raw_gsi"] for s in db.load_snapshots(self.conn, [CID_COMP])], [55.0, 66.0]
+        )
+        self.assertGreater(int(db.get_meta(self.conn, "outcomes_generation")), outcomes_gen)
+        self.assertGreater(int(db.get_meta(self.conn, "snapshots_generation")), snapshots_gen)
+
     def test_history_rows_after_rebuild_and_outcome_upsert(self):
         # 200 cycles -> scored snapshots start at index 150. A 15m outcome
         # needs a real future tick 30 cycles after entry, so indices 150..169
@@ -457,6 +490,46 @@ class TestSimulateAndExport(unittest.TestCase):
         # Commas/quotes survived the CSV round-trip intact.
         self.assertEqual(r2["suppression_reasons"], rows[1]["suppression_summary"])
         self.assertEqual(parsed[1][header.index("as_of_utc")], "2026-12-23T15:15:00.000000Z")
+
+    def test_rows_to_csv_neutralizes_formula_like_text_fields(self):
+        for prefix in ("=", "+", "-", "@", "\t", "\r"):
+            with self.subTest(prefix=repr(prefix)):
+                self.assertEqual(export_mod._csv_value(prefix + "cmd"), "'" + prefix + "cmd")
+        self.assertEqual(export_mod._csv_value(-0.002), "-0.002")
+        self.assertEqual(export_mod._csv_value(-1), "-1")
+        self.assertEqual(export_mod._csv_value(True), "true")
+        self.assertEqual(export_mod._csv_value(None), "")
+        rows = [
+            {
+                "as_of": "2026-12-23T15:15:00.000000Z", "cycle_id": 151, "config_id": CID_COMP,
+                "model_id": "gsi-free-composite", "model_version": "0.1.0", "provenance": "HISTORICAL",
+                "data_mode": "LIVE", "evaluation_status": "SCORED", "raw_gsi": 51.25, "smoothed_gsi": 50.5,
+                "session": "overlap", "session_label": "Overlap", "low_liquidity": False, "gold_price": 3601.5,
+                "quality_gate_ok": True,
+                "suppression_summary": '=HYPERLINK("http://evil.invalid","click")',
+                "outcomes": {
+                    "15": {
+                        "resolution_status": "RESOLVED",
+                        "target_ts": "2026-12-23T15:30:00.000000Z",
+                        "resolved_ts": "2026-12-23T15:30:10.000000Z",
+                        "prediction_direction": "+BULLISH",
+                        "forward_return": -0.002,
+                        "outcome_direction": "@DOWN",
+                        "directional_hit": 1,
+                    }
+                },
+            },
+        ]
+        parsed = list(csv.reader(io.StringIO(export_mod.rows_to_csv(rows))))
+        row = dict(zip(parsed[0], parsed[1]))
+        self.assertEqual(row["suppression_reasons"], '\'=HYPERLINK("http://evil.invalid","click")')
+        self.assertEqual(row["horizon_15m_prediction_direction"], "'+BULLISH")
+        self.assertEqual(row["horizon_15m_outcome_direction"], "'@DOWN")
+        # Numeric and boolean fields stay machine-readable.
+        self.assertEqual(row["horizon_15m_forward_return"], "-0.002")
+        self.assertEqual(row["raw_gsi"], "51.25")
+        self.assertEqual(row["quality_gate_ok"], "true")
+        self.assertEqual(row["low_liquidity"], "false")
 
     def test_history_json_payload_mode_labels(self):
         live = export_mod.history_json_payload([], db.MODE_LIVE, T0, self.configs)

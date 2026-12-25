@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from . import APP_NAME, __version__, db
@@ -18,7 +18,6 @@ from .context import SOURCE_REGISTER, get_context
 from .dashboard import LIMITATIONS, build_dashboard, build_history_rows, get_snapshot_detail
 from .evidence import compute_evidence
 from .export import history_json_payload, rows_to_csv
-from .outcomes import resolve_outcomes
 from .pipeline import load_project_configs
 from .timeutil import format_utc, now_utc, parse_utc
 
@@ -41,13 +40,24 @@ CSP = (
 
 
 class AppContext:
-    def __init__(self, root: Path, mode: str, configs: list[dict[str, Any]], context_fetchers=None):
+    def __init__(
+        self,
+        root: Path,
+        mode: str,
+        configs: list[dict[str, Any]],
+        context_fetchers=None,
+        now_fn: Callable[[], datetime] | None = None,
+    ):
         self.root = Path(root)
         self.mode = mode
         self.configs = configs
         self.paths = db.paths_for_mode(root, mode)
         self.context_fetchers = context_fetchers
+        self.now_fn = now_fn or now_utc
         self.web_dir = self.root / "web"
+
+    def now(self) -> datetime:
+        return parse_utc(self.now_fn())
 
 
 class GSIServer(ThreadingHTTPServer):
@@ -61,7 +71,11 @@ class GSIServer(ThreadingHTTPServer):
 
 class GSIRequestHandler(BaseHTTPRequestHandler):
     server_version = f"GSI-Step0A/{__version__}"
+    sys_version = ""
     protocol_version = "HTTP/1.1"
+
+    def version_string(self) -> str:
+        return self.server_version
 
     # quiet request logging unless explicitly requested
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
@@ -96,11 +110,17 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8", extra_headers)
 
-    def _send_error_json(self, status: int, message: str, **extra: Any) -> None:
+    def _send_error_json(
+        self,
+        status: int,
+        message: str,
+        extra_headers: dict[str, str] | None = None,
+        **extra: Any,
+    ) -> None:
         payload = {"ok": False, "error": message, "status": int(status)}
         payload.update(extra)
         try:
-            self._send_json(status, payload)
+            self._send_json(status, payload, extra_headers=extra_headers)
         except Exception:  # noqa: BLE001
             self._send(status, message.encode("utf-8"), "text/plain; charset=utf-8")
 
@@ -108,6 +128,9 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.FOUND)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
         self.end_headers()
 
     # ---- common dispatch ------------------------------------------------
@@ -118,7 +141,32 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
         self._dispatch(head=True)
 
     def do_POST(self) -> None:  # noqa: N802
-        self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "read-only prototype: POST is not supported")
+        self._method_not_allowed("POST")
+
+    def _method_not_allowed(self, method: str) -> None:
+        self._send_error_json(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            f"{method} is not supported: read-only prototype (use GET or HEAD)",
+            extra_headers={"Allow": "GET, HEAD"},
+        )
+
+    def do_PUT(self) -> None:  # noqa: N802
+        self._method_not_allowed("PUT")
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._method_not_allowed("DELETE")
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._method_not_allowed("PATCH")
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self._method_not_allowed("OPTIONS")
+
+    def do_TRACE(self) -> None:  # noqa: N802
+        self._method_not_allowed("TRACE")
+
+    def do_CONNECT(self) -> None:  # noqa: N802
+        self._method_not_allowed("CONNECT")
 
     def _dispatch(self, head: bool) -> None:
         try:
@@ -203,7 +251,7 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 "version": __version__,
                 "mode": db.data_mode_for(self.ctx.mode),
                 "simulated": self.ctx.mode == db.MODE_SIMULATED,
-                "time_utc": format_utc(now_utc()),
+                "time_utc": format_utc(self.ctx.now()),
                 "database": summary,
                 "configs": [
                     {"config_id": c["config_id"], "model_id": c["model_id"], "version": c["model_version"],
@@ -217,15 +265,20 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
         conn = self._open_db()
         try:
             payload = build_dashboard(
-                conn, self.ctx.configs, self.ctx.mode, now=now_utc(), context_fetchers=self.ctx.context_fetchers
+                conn,
+                self.ctx.configs,
+                self.ctx.mode,
+                now=self.ctx.now(),
+                context_fetchers=self.ctx.context_fetchers,
+                allow_context_fetch=False,
             )
             self._send_json(HTTPStatus.OK, payload)
         finally:
             conn.close()
 
     def _history_filtered(self, conn, query: dict[str, list[str]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        now_dt = now_utc()
-        resolve_outcomes(conn, self.ctx.configs, now=now_dt)
+        now_dt = self.ctx.now()
+        # GET history is read-only: use stored outcomes and never resolve/write.
         rows = build_history_rows(conn, self.ctx.configs, now=now_dt)
         model = (query.get("model") or ["all"])[0] or "all"
         valid_ids = {c["config_id"] for c in self.ctx.configs}
@@ -299,7 +352,9 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
         config_id = (query.get("config_id") or [""])[0]
         conn = self._open_db()
         try:
-            snap = get_snapshot_detail(conn, self.ctx.configs, cycle_id, config_id, self.ctx.mode, now=now_utc())
+            snap = get_snapshot_detail(
+                conn, self.ctx.configs, cycle_id, config_id, self.ctx.mode, now=self.ctx.now()
+            )
             if snap is None:
                 self._send_error_json(HTTPStatus.NOT_FOUND, "snapshot not found")
                 return
@@ -313,7 +368,8 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
     def _handle_evidence(self, query: dict[str, list[str]]) -> None:
         conn = self._open_db()
         try:
-            evidence = compute_evidence(conn, self.ctx.configs, now=now_utc(), resolve=True)
+            # Read-only GET: report already-stored outcomes without resolving.
+            evidence = compute_evidence(conn, self.ctx.configs, now=self.ctx.now(), resolve=False)
             self._send_json(HTTPStatus.OK, evidence)
         finally:
             conn.close()
@@ -332,7 +388,7 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
             return
         conn = self._open_db()
         try:
-            now_dt = now_utc()
+            now_dt = self.ctx.now()
             stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
             mode_lower = self.ctx.mode.lower()
             model = (query.get("model") or ["all"])[0] or "all"
@@ -353,13 +409,18 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                     ctype = "application/json; charset=utf-8"
             elif dataset == "latest":
                 payload = build_dashboard(
-                    conn, self.ctx.configs, self.ctx.mode, now=now_dt, context_fetchers=self.ctx.context_fetchers
+                    conn,
+                    self.ctx.configs,
+                    self.ctx.mode,
+                    now=now_dt,
+                    context_fetchers=self.ctx.context_fetchers,
+                    allow_context_fetch=False,
                 )
                 filename = f"gsi-dashboard-{mode_lower}-{stamp}.json"
                 body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
                 ctype = "application/json; charset=utf-8"
             elif dataset == "evidence":
-                payload = compute_evidence(conn, self.ctx.configs, now=now_dt, resolve=True)
+                payload = compute_evidence(conn, self.ctx.configs, now=now_dt, resolve=False)
                 filename = f"gsi-evidence-{mode_lower}-{stamp}.json"
                 body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
                 ctype = "application/json; charset=utf-8"
@@ -368,7 +429,9 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                     "generated_at": format_utc(now_dt),
                     "mode": db.data_mode_for(self.ctx.mode),
                     "simulated": self.ctx.mode == db.MODE_SIMULATED,
-                    "context": get_context(conn, now=now_dt, fetchers=self.ctx.context_fetchers),
+                    "context": get_context(
+                        conn, now=now_dt, fetchers=self.ctx.context_fetchers, allow_fetch=False
+                    ),
                 }
                 filename = f"gsi-context-{mode_lower}-{stamp}.json"
                 body = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
@@ -381,12 +444,23 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
             conn.close()
 
     def _handle_context(self, query: dict[str, list[str]]) -> None:
-        refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+        refresh_values = [v.strip().lower() for v in (query.get("refresh") or ["0"])]
+        if any(v in ("1", "true", "yes", "on") for v in refresh_values):
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "GET /api/context is read-only and cannot refresh or write cache; "
+                "refresh=1 is not supported (use the local CLI/collector write path)",
+            )
+            return
         conn = self._open_db()
         try:
-            payload = get_context(conn, now=now_utc(), refresh=refresh, fetchers=self.ctx.context_fetchers)
-            if refresh:
-                conn.commit()
+            payload = get_context(
+                conn,
+                now=self.ctx.now(),
+                refresh=False,
+                fetchers=self.ctx.context_fetchers,
+                allow_fetch=False,
+            )
             self._send_json(HTTPStatus.OK, payload)
         finally:
             conn.close()
@@ -426,7 +500,7 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 "version": __version__,
                 "mode": db.data_mode_for(self.ctx.mode),
                 "simulated": self.ctx.mode == db.MODE_SIMULATED,
-                "time_utc": format_utc(now_utc()),
+                "time_utc": format_utc(self.ctx.now()),
                 "status_labels": {
                     "LIVE": "Latest real observation, fresh within the 90-second limit, all required inputs passing.",
                     "DELAYED": "Known-lag daily reference input (Frankfurter/ECB); context only, never in the live score.",
@@ -445,6 +519,7 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     context_fetchers=None,
+    now_fn: Callable[[], datetime] | None = None,
 ) -> GSIServer:
     root = Path(root)
     configs = load_configs(root / "configs")
@@ -452,5 +527,5 @@ def create_server(
     # Validates/initializes the DB and enforces its mode label.
     conn = db.connect(paths["db"], mode=mode)
     conn.close()
-    ctx = AppContext(root, mode, configs, context_fetchers=context_fetchers)
+    ctx = AppContext(root, mode, configs, context_fetchers=context_fetchers, now_fn=now_fn)
     return GSIServer((host, int(port)), ctx)

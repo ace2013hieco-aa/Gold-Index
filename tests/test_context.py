@@ -18,9 +18,23 @@ from tests.helpers import (
 
 from gsi import context, db
 from gsi.providers import synthetic_usd_index
+from gsi.timeutil import format_utc
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 23, 18, 0, 0, tzinfo=UTC)
+
+
+class _NoCommitConn:
+    """Proxy that fails on commit(), proving read-only paths write nothing."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def commit(self):
+        raise AssertionError("read-only context path must not commit")
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
 
 FOMC_HTML = """
 <html><body>
@@ -331,6 +345,82 @@ class TestGetContext(unittest.TestCase):
         self.assertEqual(len(calls), 8, "fomc+bea expired after >12h; treasury/frankfurter still fresh")
         self.assertEqual(ctx4["events"]["fomc"]["fetched_at"], "2026-12-24T06:01:00.000000Z")
         self.assertEqual(ctx4["treasury"]["fetched_at"], "2026-12-24T01:00:00.000000Z")
+
+    def test_read_only_cache_only_never_fetches_writes_or_commits(self):
+        calls, fetchers = self._counting(FAKE_CONTEXT_FETCHERS)
+        ctx = context.get_context(
+            _NoCommitConn(self.conn), now=NOW, fetchers=fetchers, allow_fetch=False
+        )
+        self.assertEqual(calls, [])
+        for key in ("treasury", "frankfurter"):
+            self.assertEqual(ctx[key]["status"], "UNAVAILABLE", key)
+            self.assertIsNone(ctx[key]["data"], key)
+            self.assertFalse(ctx[key]["stale"], key)
+            self.assertIn("read-only", ctx[key]["error"], key)
+        self.assertEqual(ctx["events"]["status"], "UNAVAILABLE")
+        self.assertEqual(ctx["events"]["fomc"]["status"], "UNAVAILABLE")
+        self.assertEqual(ctx["events"]["bea"]["status"], "UNAVAILABLE")
+        for key in ("treasury", "frankfurter", "fomc", "bea"):
+            self.assertIsNone(db.cache_get(self.conn, key))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) AS n FROM context_cache").fetchone()["n"], 0)
+
+    def test_read_only_uses_cache_only_and_discloses_stale_or_future_entries(self):
+        first = context.get_context(self.conn, now=NOW, fetchers=FAKE_CONTEXT_FETCHERS)
+        self.assertEqual(first["treasury"]["status"], "OK")
+        calls, fetchers = self._counting(FAKE_CONTEXT_FETCHERS)
+        proxy = _NoCommitConn(self.conn)
+
+        # Fresh cache: OK without fetching or committing.
+        fresh = context.get_context(
+            proxy, now=NOW + timedelta(hours=1), fetchers=fetchers, allow_fetch=False
+        )
+        self.assertEqual(calls, [])
+        for key in ("treasury", "frankfurter"):
+            self.assertEqual(fresh[key]["status"], "OK", key)
+            self.assertFalse(fresh[key]["stale"], key)
+            self.assertEqual(fresh[key]["data"], first[key]["data"], key)
+        self.assertEqual(fresh["events"]["status"], "OK")
+        self.assertEqual(fresh["events"]["fomc"]["status"], "OK")
+        self.assertEqual(len(fresh["events"]["fomc"]["events"]), 2)
+
+        # Expired daily caches become STALE with old data preserved; the
+        # 12h calendar caches are still fresh. Never fetch or commit.
+        expired = context.get_context(
+            proxy, now=NOW + timedelta(hours=7), fetchers=fetchers, allow_fetch=False
+        )
+        self.assertEqual(calls, [])
+        for key in ("treasury", "frankfurter"):
+            self.assertEqual(expired[key]["status"], "STALE", key)
+            self.assertTrue(expired[key]["stale"], key)
+            self.assertEqual(expired[key]["data"], first[key]["data"], key)
+            self.assertIn("read-only", expired[key]["error"], key)
+        self.assertEqual(expired["events"]["status"], "OK")
+        self.assertEqual(expired["events"]["fomc"]["status"], "OK")
+
+        # refresh=True cannot be honoured on a read-only path: cached data is
+        # preserved but labelled STALE and no fetcher is called.
+        refreshed = context.get_context(
+            proxy, now=NOW, fetchers=fetchers, refresh=True, allow_fetch=False
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(refreshed["treasury"]["status"], "STALE")
+        self.assertTrue(refreshed["treasury"]["stale"])
+        self.assertEqual(refreshed["treasury"]["data"], first["treasury"]["data"])
+        self.assertIn("read-only", refreshed["treasury"]["error"])
+
+        # A cache entry timestamped in the future beyond tolerance is not
+        # trusted as fresh.
+        db.cache_set(
+            self.conn, "treasury", first["treasury"]["data"],
+            format_utc(NOW + timedelta(seconds=30)),
+        )
+        self.conn.commit()
+        future_cached = context.get_context(
+            proxy, now=NOW, fetchers=fetchers, allow_fetch=False
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(future_cached["treasury"]["status"], "STALE")
+        self.assertTrue(future_cached["treasury"]["stale"])
 
     def test_refresh_forces_fetch(self):
         calls, fetchers = self._counting(FAKE_CONTEXT_FETCHERS)

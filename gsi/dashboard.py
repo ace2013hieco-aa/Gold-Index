@@ -9,11 +9,13 @@ from . import db
 from .config import ASSET_DEFINITIONS, public_config
 from .engine import warmup_diagnostics
 from .providers import ENDPOINTS, ENDPOINT_LABELS, SYNTHETIC_USD_DISCLOSURE, fx_pairs_from_per_usd, synthetic_usd_index
-from .timeutil import format_utc, now_utc, parse_utc, session_info
+from .timeutil import format_utc, is_future_beyond_tolerance, now_utc, parse_utc, session_info
 
 STALE_REASON_CODES = {
     "stale_source", "source_skew", "required_set_skew_exceeded",
+    "required_set_stale_source", "future_source_timestamp",
     "anchor_stale_source", "anchor_source_skew",
+    "anchor_future_source_timestamp",
 }
 
 LIMITATIONS = [
@@ -96,7 +98,7 @@ def market_payload(normalized_cycle: dict[str, Any] | None, now_dt: datetime) ->
         )
     return {
         "as_of": cycle["as_of"],
-        "snapshot_age_seconds": (now_dt - ts).total_seconds(),
+        "snapshot_age_seconds": max(0.0, (now_dt - ts).total_seconds()),
         "session": session_info(ts),
         "gold": asset_brief("gold_usd"),
         "silver": asset_brief("silver_usd"),
@@ -133,6 +135,16 @@ def display_status_for_snapshot(
             "explanation": "No evaluated observation is available yet.",
         }
     as_of = parse_utc(snapshot["as_of"])
+    if is_future_beyond_tolerance(as_of, now_dt):
+        return {
+            "display_status": "UNAVAILABLE",
+            "data_provenance": "LIVE",
+            "current": False,
+            "explanation": (
+                f"Snapshot timestamp {snapshot['as_of']} is in the future relative to server time "
+                f"{format_utc(now_dt)}; future-dated observations are rejected rather than shown as live."
+            ),
+        }
     age_now = (now_dt - as_of).total_seconds()
     max_age = float(config["quality"]["max_source_age_seconds"])
     if snapshot.get("evaluated") and snapshot.get("smoothed_gsi") is not None:
@@ -213,6 +225,8 @@ def build_history_rows(conn, configs: list[dict[str, Any]], now: datetime | None
     rows: list[dict[str, Any]] = []
     # config order as supplied, newest first within config, then merge by time
     for snap in snapshots:
+        if is_future_beyond_tolerance(snap["as_of"], now_dt):
+            continue
         cfg = cfg_by_id.get(snap["config_id"])
         if not cfg:
             continue
@@ -310,12 +324,21 @@ def build_dashboard(
     now: datetime | None = None,
     context_fetchers: dict[str, Any] | None = None,
     include_context: bool = True,
+    allow_context_fetch: bool = True,
 ) -> dict[str, Any]:
     now_dt = parse_utc(now) if now is not None else now_utc()
     cycles = db.load_cycles(conn)
-    normalized = db.load_normalized_cycles(conn) if cycles else []
+    visible_cycles = [c for c in cycles if not is_future_beyond_tolerance(c["completed_at"], now_dt)]
+    normalized = (
+        [cyc for cyc in db.load_normalized_cycles(conn) if not is_future_beyond_tolerance(cyc["ts"], now_dt)]
+        if visible_cycles
+        else []
+    )
     config_ids = [c["config_id"] for c in configs]
-    snapshots = db.load_snapshots(conn, config_ids)
+    snapshots = [
+        s for s in db.load_snapshots(conn, config_ids)
+        if not is_future_beyond_tolerance(s["as_of"], now_dt)
+    ]
     # Ensure the DB was opened in the mode we think we are serving.
     db_mode = db.get_meta(conn, "mode") or db.data_mode_for(mode)
     expected_mode = db.data_mode_for(mode)
@@ -336,17 +359,23 @@ def build_dashboard(
         headline_display = {"display_status": "UNAVAILABLE", "explanation": "No models configured."}
 
     cycles_meta = {
-        "count": len(cycles),
-        "first_cycle_utc": cycles[0]["completed_at"] if cycles else None,
-        "last_cycle_utc": cycles[-1]["completed_at"] if cycles else None,
-        "latest_cycle_age_seconds": ((now_dt - parse_utc(cycles[-1]["completed_at"])).total_seconds() if cycles else None),
+        "count": len(visible_cycles),
+        "first_cycle_utc": visible_cycles[0]["completed_at"] if visible_cycles else None,
+        "last_cycle_utc": visible_cycles[-1]["completed_at"] if visible_cycles else None,
+        "latest_cycle_age_seconds": (
+            max(0.0, (now_dt - parse_utc(visible_cycles[-1]["completed_at"])).total_seconds())
+            if visible_cycles
+            else None
+        ),
         "endpoint_count": len(ENDPOINTS),
     }
 
     # Latest-cycle endpoint diagnostics for quality strip.
     latest_endpoints = normalized[-1]["endpoints"] if normalized else {}
     quality_overview = {
-        "snapshot_age_seconds": ((now_dt - normalized[-1]["ts"]).total_seconds() if normalized else None),
+        "snapshot_age_seconds": (
+            max(0.0, (now_dt - normalized[-1]["ts"]).total_seconds()) if normalized else None
+        ),
         "all_known_endpoints_ok": normalized[-1]["all_known_endpoints_ok"] if normalized else False,
         "required_endpoints": [
             {"key": k, "label": ENDPOINT_LABELS[k], "ok": bool(latest_endpoints.get(k, {}).get("ok")),
@@ -359,7 +388,9 @@ def build_dashboard(
 
     context_payload = None
     if include_context:
-        context_payload = context_mod.get_context(conn, now=now_dt, fetchers=context_fetchers)
+        context_payload = context_mod.get_context(
+            conn, now=now_dt, fetchers=context_fetchers, allow_fetch=allow_context_fetch
+        )
         # Add a like-for-like comparison between the live synthetic basket and
         # the daily ECB-reference synthetic basket. Context only.
         usd_live = None
@@ -391,19 +422,19 @@ def build_dashboard(
             "title": "SIMULATED DATA — not real market observations",
             "detail": "This database contains deterministic synthetic cycles for software demonstration. Nothing here is evidence about actual gold prices or predictive performance.",
         })
-    if not cycles:
+    if not visible_cycles:
         alerts.append({
             "level": "warning",
             "title": "No live observations collected yet",
             "detail": "Start the live collector with `python run.py run` or import a raw poll JSONL file, then refresh. No simulated fallback is ever used in LIVE mode.",
         })
-    if headline_display["display_status"] == "UNAVAILABLE" and cycles:
+    if headline_display["display_status"] == "UNAVAILABLE" and visible_cycles:
         alerts.append({
             "level": "info",
             "title": "Headline composite score is warming up / unavailable",
             "detail": "A full composite score requires valid 0–5m, 5–15m and 15–60m returns plus 30 prior same-session baseline samples for every active factor. Scores are suppressed, never partially redistributed. See the readiness checklist and factor rows below.",
         })
-    elif headline_display["display_status"] == "STALE" and cycles:
+    elif headline_display["display_status"] == "STALE" and visible_cycles:
         alerts.append({
             "level": "warning",
             "title": "Headline composite is STALE or currently suppressed by a quality check",
@@ -464,6 +495,8 @@ def get_snapshot_detail(conn, configs: list[dict[str, Any]], cycle_id: int, conf
     snaps = db.load_snapshots(conn, [config_id])
     snap = next((s for s in snaps if int(s["_cycle_id"]) == int(cycle_id)), None)
     if snap is None:
+        return None
+    if is_future_beyond_tolerance(snap["as_of"], now_dt):
         return None
     oc = [o for o in db.load_outcomes(conn, [config_id]) if int(o["cycle_id"]) == int(cycle_id)]
     out = dict(snap)

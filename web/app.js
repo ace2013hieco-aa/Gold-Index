@@ -2924,11 +2924,13 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid Î
     if (btn && btn.disabled) return;
     if (btn) { btn.disabled = true; btn.classList.add('loading'); }
     try {
-      await getJSON('/api/context?refresh=1');
+      // Browser GET endpoints are strictly read-only: reload the cached
+      // context via the normal read path. Refreshing source caches is a
+      // local write-path task (CLI/collector/export), never a GET side effect.
       await refreshAll(false);
-      setToast('Official context sources refreshed (cached per source).');
+      setToast('Reloaded cached context (browser reads are read-only; local CLI/collector refreshes source caches).');
     } catch (err) {
-      setToast('Context refresh failed: ' + (err && err.message ? err.message : String(err)), true);
+      setToast('Context reload failed: ' + (err && err.message ? err.message : String(err)), true);
     } finally {
       if (btn) { btn.disabled = false; btn.classList.remove('loading'); }
     }
