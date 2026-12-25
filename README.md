@@ -202,6 +202,20 @@ python tools/ui_screens.py http://127.0.0.1:8765/ live runtime/screens
 
 `tools/ui_smoke.py` and `tools/ui_screens.py` launch a local headless Chrome/Chromium via the Chrome DevTools Protocol (`tools/cdp_client.py`; set `CHROME_PATH` if Chrome is not auto-detected). They check history loading, section rendering, console errors, mode banners and horizontal overflow, and save section/full-page screenshots. The shipped screenshots in [`screenshots/`](screenshots/) are captures of the live and simulated dashboards (`live-*.png`, `sim-*.png`).
 
+### Chart interaction checks
+
+```sh
+# Tooltip (suppressed reason codes + scored values), range presets, raw overlay,
+# drag zoom, Reset zoom, double-click reset, console errors
+python tools/ui_chart_check.py http://127.0.0.1:8770/ sim runtime/screens
+python tools/ui_chart_check.py http://127.0.0.1:8765/ live runtime/screens
+
+# Smoke check + chart check in one command (stops on first failure, no screenshots)
+tools/check_ui.sh http://127.0.0.1:8770/ sim
+```
+
+`tools/ui_chart_check.py` prints `PASS` or `FAIL` for each check and exits with code 1 when any check fails. Add `--no-screens` to skip screenshot output. `tools/check_ui.sh [URL] [mode] [outdir]` runs `ui_smoke.py` and then `ui_chart_check.py` against a running server.
+
 Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. No test touches the real network; the running live collector is independent.
 
 ---
@@ -216,7 +230,8 @@ docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime gsi-st
 - The image is pinned to `python:3.12.10-slim-bookworm` and runs as the non-root user `10001:10001`; `/app/runtime` and `/app/exports` are created writable for that user. The server runs LIVE mode inside the container, binding `0.0.0.0:8765`; publish the host port on loopback only as shown above (the API is unauthenticated, so do not publish it on untrusted networks).
 - The named volume preserves the accumulated live store and raw cycles across container restarts. Without it, the container starts a fresh warm-up every run. Mount writable volumes for `/app/exports` as well if you need host-visible exports.
 - Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`).
-- Docker is optional; the project runs directly with Python 3.12 alone. (Docker was not available in the build environment; the Dockerfile is provided as a standard, dependency-free wrapper and was not executed there.)
+- Docker is optional; the project runs directly with Python 3.12 alone.
+- **Docker verification (2026-12-25, Docker 29.10.2 on Windows):** image builds without error. The simulated command starts, generates the isolated store, reports mode `SIMULATED`, and passes `tools/ui_chart_check.py` (12/12 checks). The default live command starts as user `10001:10001`, serves `/api/health` (mode `LIVE`) and `/api/dashboard`, starts the collector thread and creates `/app/runtime/live.sqlite3` on the mounted volume; the volume kept the database across container restarts. Live network polling inside the container was **not confirmed**: `api.gold-api.com` TLS handshakes timed out from this network during the test (the host Python request timed out at the same time). The Dockerfile was not changed.
 
 ---
 
@@ -254,7 +269,7 @@ gsi-step0a/
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
 ├─ tests/                     155 stdlib unit/integration tests
-├─ tools/                     ui_smoke.py, ui_screens.py, cdp_client.py
+├─ tools/                     ui_smoke.py, ui_chart_check.py, check_ui.sh, ui_screens.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md
 ├─ data-sources/              source-register.md
 ├─ reports/                   dated feasibility report and live evidence markdown
