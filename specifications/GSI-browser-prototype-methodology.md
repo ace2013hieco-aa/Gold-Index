@@ -291,8 +291,14 @@ Read-only JSON API on `http://127.0.0.1:8765` (default):
 | `GET /api/sources` | Source register, excluded factors, limitations. |
 | `GET /api/config` | Public (stripped) model configs and SHA-256 hashes. |
 | `GET /api/meta` | App metadata and status-label definitions. |
+| `GET /api/archive/dates` | Read-only list of archived UTC day folders, lifecycle status, integrity and record counts. |
+| `GET /api/archive/day?date=YYYY-MM-DD` | Read-only archived day: manifest, snapshots, gold/GSI series, suppression/gaps, source health, factor summary; `include_raw=1` / `include_factors=1&config_id=&cycle_id=` add raw/factor detail. |
+| `GET /api/archive/compare?a=&b=&model_a=&model_b=` | Read-only matched-observation comparison (exact `as_of` same day; exact UTC time-of-day across days; optional `session_a`/`session_b`). |
+| `GET /api/archive/export?date=&format=json\|csv\|zip` | Read-only export of the archived day from archive files (ZIP contains all eight archive files). |
 
 Only read-only `GET`/`HEAD` are supported. Every GET/HEAD route is side-effect free: it never calls context fetchers, writes cache entries, resolves or updates outcomes, or commits state. Context cache refreshes occur only through explicit local write paths (`collect`, `rebuild`, `export`, CLI/collector). Unsupported methods return JSON `405` with `Allow: GET, HEAD`, including `POST`/`PUT`/`DELETE`/`PATCH`/`OPTIONS`/`TRACE`/`CONNECT`. `GET /api/context?refresh=1` (or `true`/`yes`/`on`) returns JSON `400` explaining that refresh is unsupported on the read-only API. Unknown API routes return JSON `404`; redirects also carry security headers. Responses suppress Python version disclosure (`Server: GSI-Step0A/0.1.0`). Snapshots and API payloads strip internal storage keys (leading underscore). CSV exports neutralize spreadsheet-formula-like string values by prefixing `'` when a string starts with `=`, `+`, `-`, `@`, tab or CR, while numeric and boolean fields remain machine-readable.
+
+The archive routes read daily archive files only. They never open SQLite, run the collector, resolve outcomes or write state.
 
 File exports (`python run.py export [--simulated]`) write eight files into `exports/live/` or `exports/simulated/`: `gsi_history.csv` (37 columns), `gsi_history.json`, `gsi_latest_dashboard.json`, `gsi_latest_snapshots.json`, `evidence.json`, `evidence_summary.md`, `context_snapshot.json`, `export_manifest.json` (byte counts and SHA-256 for each file).
 
@@ -301,7 +307,7 @@ File exports (`python run.py export [--simulated]`) write eight files into `expo
 ## 12. Versioning and reproducibility
 
 - Every scored snapshot stores its config's `config_id` and `config_sha256`; changing a config invalidates and clears stored outcomes for that config on rebuild so evidence is never silently mixed across rules. With an unchanged config hash, newly appended snapshots preserve existing outcomes; if a rebuild changes or removes a previously stored snapshot, outcomes for only those changed/removed cycles are invalidated.
-- `python run.py rebuild [--simulated]` recomputes all snapshots and outcomes deterministically from raw stored cycles.
+- `python run.py rebuild [--simulated]` recomputes all snapshots and outcomes deterministically from raw stored cycles and assigns its own rebuild run identifier (`run_id`, stored in SQLite meta `last_rebuild_run_id`). Original raw observations are never overwritten, and finalized daily archives are never overwritten by a rebuild: changed canonical content becomes an audited revision folder.
 - Raw poll cycles are stored verbatim (deduplicated by canonical payload hash) with source timestamps; `import-raw` and `collect` are idempotent.
 - Simulation is deterministic for a given `(seed, minutes, end)` and isolated to the simulated store.
 
@@ -317,3 +323,29 @@ File exports (`python run.py export [--simulated]`) write eight files into `expo
 - Treasury, Frankfurter and calendar data are context only and excluded from the score; BLS dates are unavailable.
 - Session buckets are coarse, holiday-unaware time-of-day labels.
 - The synthetic USD basket is not official ICE DXY.
+
+---
+
+## 14. Permanent daily research archive
+
+Every UTC day with collected data is exported from committed SQLite records into a self-contained folder:
+
+- LIVE: `data/daily/YYYY-MM-DD/`; SIMULATED: `data/simulated/daily/YYYY-MM-DD/` (isolated trees, audit logs and revisions).
+- Files: `manifest.json`, `raw_market_data.jsonl`, `factor_observations.jsonl`, `gsi_snapshots.jsonl`, `forward_outcomes.jsonl`, `source_health.jsonl`, `configuration.json`, `checksums.sha256`.
+- Records keep stable IDs (`raw:<cycle>:<endpoint>`, `health:<cycle>:<endpoint>`, `factor:<cfg>:<cycle>:<factor>`, `snapshot:<cfg>:<cycle>`, `outcome:<cfg>:<cycle>:<horizon>`), original source and receipt timestamps, data-mode/provenance labels, suppression reasons and archived model configuration (`config_id`, `config_sha256`, `model_version`).
+- Export is deterministic and idempotent (JSONL sorted by record ID, atomic writes, progress checkpoints in SQLite meta `archive_checkpoint:<date>`, no duplicates on retry).
+- Lifecycle: `OPEN` (current UTC day) → `PROVISIONAL` (day ended, some outcomes `PENDING`) → `FINALIZED` (all eligible outcomes `RESOLVED` or `UNRESOLVED`), or `INTEGRITY_ERROR`. Finalization is allowed only at/after next UTC midnight + max horizon (60 min) + tolerance (90 s) + 1 s. Missing future ticks are never invented.
+- Forward outcomes belong to the snapshot's UTC date; `crosses_midnight` flags targets on the next UTC date.
+- Finalized archives are immutable. Changed canonical content (late data or a rebuild) writes a separate `_revisions/<date>/<revision-id>/` folder (`REVISION`, `calculation_provenance: "RECALCULATED_REVISION"`) and an audit entry `revision_recorded`; the original folder and its checksums remain untouched. Damaged `OPEN`/`PROVISIONAL` folders are repaired from SQLite (`recovered_after_interruption`). Damaged/protected folders report `INTEGRITY_ERROR` and require explicit, audited `archive --regenerate --date` (`regenerated`). Audit log: `<archive_base>/_audit/audit.jsonl`.
+- Archives are never deleted automatically and are independent of `exports/` and backup retention. Old configuration versions stay frozen in each day's `configuration.json` and record hashes; changing current weights never edits old archives.
+- Full schema, integrity checks and restore steps on another machine: `specifications/daily-research-archive.md`.
+
+---
+
+## 15. Historical archive views and comparisons
+
+- Dashboard section **Historical archive** is read-only and reads only archive files through `/api/archive/*`. It never recalculates old scores with current model parameters; every reading shows the original archived configuration and provenance.
+- It supports Today/Yesterday/any archived date, historical GSI and gold price history, factor contributions (including suppressed cycles with `MISSING` values), 15/30/60-minute outcomes, data gaps and suppressed reasons, source health, and CSV/JSON/ZIP day export.
+- Comparisons support two days, intraday session filters, composite vs momentum-only model, and different model configuration versions. Only matched observations are compared: exact `as_of` within a day, exact UTC time-of-day across days; disjoint sessions give 0 matched observations. No interpolation or filling of `PENDING`/`UNRESOLVED` outcomes. Results show both configuration versions/hashes and matched/comparable counts.
+- If an archive fails verification, the UI/API shows an integrity warning/error and does not serve the damaged data as valid.
+- Controls, API payloads and screenshots: `specifications/historical-dashboard.md`.

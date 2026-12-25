@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Run the UI smoke check and the chart interaction check against a running server.
+# Run the UI smoke check, chart interaction check and historical archive check
+# against a running server.
 # Usage: tools/check_ui.sh [URL] [mode] [outdir]
 # Stops on the first failure.
 set -eu
@@ -16,3 +17,4 @@ else
 fi
 "$PYTHON" tools/ui_smoke.py "$URL"
 "$PYTHON" tools/ui_chart_check.py "$URL" "$MODE" "$OUTDIR" --no-screens
+"$PYTHON" tools/ui_archive_check.py "$URL" "$MODE" "$OUTDIR" --no-screens

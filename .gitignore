@@ -1,6 +1,11 @@
 # Local runtime state (SQLite stores, WAL files, logs, PID files, raw polls)
 runtime/
 
+# Generated permanent daily archives are local research evidence (kept on disk,
+# not deleted). A small verified sample archive is committed under data/sample/.
+data/daily/
+data/simulated/daily/
+
 # Python bytecode / test caches
 __pycache__/
 *.py[cod]

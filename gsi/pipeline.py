@@ -1,6 +1,7 @@
 """Orchestration helpers shared by the CLI, collector and server."""
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ def load_project_configs(root: Path) -> list[dict[str, Any]]:
 def rebuild_state(conn, configs: list[dict[str, Any]], now: datetime | None = None) -> dict[str, Any]:
     """Re-evaluate all cycles from raw data, persist snapshots, resolve outcomes."""
     now_dt = parse_utc(now) if now is not None else now_utc()
+    run_id = uuid.uuid4().hex
     cycles = db.load_cycles(conn)
     evaluated = evaluate_all(cycles, configs, now=now_dt) if cycles else {cfg["config_id"]: [] for cfg in configs}
     all_snaps = [s for cfg in configs for s in evaluated.get(cfg["config_id"], [])]
@@ -27,7 +29,14 @@ def rebuild_state(conn, configs: list[dict[str, Any]], now: datetime | None = No
         raise RuntimeError("snapshot invariant failure: " + "; ".join(problems[:5]))
     persist_summary = db.persist_snapshots(conn, all_snaps)
     outcome_counts = resolve_outcomes(conn, configs, now=now_dt)
+    # A rebuild has its own run identifier. Original daily archives are never
+    # overwritten by a rebuild: changed finalized content is stored as a
+    # separate revision folder with an audit entry.
+    db.set_meta(conn, "last_rebuild_run_id", run_id)
+    db.set_meta(conn, "last_rebuild_utc", format_utc(now_dt))
+    conn.commit()
     return {
+        "run_id": run_id,
         "cycles": len(cycles),
         "snapshots_written": persist_summary["snapshots_written"],
         "outcomes_cleared": persist_summary["outcomes_cleared"],

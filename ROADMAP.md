@@ -1,8 +1,8 @@
 # GSI Roadmap
 
 **Current stage:** Step 0A — GSI Browser-Based Intraday Feasibility Prototype
-**Status date:** 2026-12-24
-**Status:** Step 0A deliverables complete and verified; **no approval for GSI v1.0 and no work beyond Step 0A has been granted.** Nothing below the "Step 0A" section is authorized or started.
+**Status date:** 2026-12-25
+**Status:** Step 0A deliverables complete and verified, including the permanent daily research archive (2026-12-25); **no approval for GSI v1.0 and no work beyond Step 0A has been granted.** Nothing below the "Step 0A" section is authorized or started.
 
 Guiding rules for every stage: free, access-respecting data sources only; no bypassing access controls; no paid feeds, broker credentials, OAuth or order execution unless explicitly authorized in a later scope; explicit provenance labels and disclosures; simulated data isolated and labelled; no look-ahead or neutral imputation; no predictive claim from tiny samples.
 
@@ -21,14 +21,15 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Causal engine: 3 non-overlapping windows, 30-sample rolling baselines pooled across sessions, median/MAD normalization + floors, clipping, contributions, quality gates, suppression, irregular EMA smoothing | Done | `gsi/engine.py`; covered by `tests/test_engine.py` |
 | Forward outcomes: 15/30/60m simple returns, target+tolerance resolution, PENDING/RESOLVED/UNRESOLVED, frozen resolved rows, no look-ahead | Done | `gsi/outcomes.py`; `tests/test_outcomes_evidence.py` |
 | Exploratory evidence: counts, directional agreement, Spearman (average ranks), fixed score buckets, offline leave-one-factor-out ablation | Done | `gsi/evidence.py`; `/api/evidence`, `evidence.json`; live evidence markdown in `reports/` and `exports/live/` |
-| Browser dashboard: Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology, CSV/JSON export | Done | `web/`; headless-Chrome smoke tests and screenshots (`screenshots/live-*.png`, `screenshots/sim-*.png`) |
+| Browser dashboard: Overview, Factor breakdown, Market & context, History/Observation browser, Historical archive (read-only), Evidence, Methodology, CSV/JSON export | Done | `web/`; headless-Chrome smoke/chart/archive checks and screenshots (`screenshots/live-*.png`, `screenshots/sim-*.png`, `screenshots/*-archive*.png`) |
+| **Permanent daily research archive** (UTC day folders, automatic writes, lifecycle, checksums, revisions/audit, regeneration, historical navigation and matched comparisons) | Done 2026-12-25 | `gsi/archive.py`, collector/simulate/CLI/server integration, `web/` `#archive`, `tests/test_archive.py` (15 tests), sample archive `data/sample/daily/2026-12-23/`, docs `specifications/daily-research-archive.md` and `specifications/historical-dashboard.md`, report `reports/2026-12-25-daily-research-archive.md` |
 | Provenance/status labels and disclosures (`LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED`, `SCHEDULED` for calendar) | Done | Dashboard, API payloads, exports, methodology, source register |
 | Mode isolation: live vs simulated stores/exports, persistent simulated banner, no live fallback to simulated, simulated import rejected | Done | `gsi/db.py`, `gsi/simulate.py`, `gsi/cli.py`, `tests/test_db.py`, `tests/test_server.py` |
 | Deterministic, clearly labelled simulated fixture + isolated exports | Done | 600 cycles / 1,200 snapshots / 900 evaluated; `exports/simulated/` (pinned seed 20261223, end 2026-12-23T21:00:00Z) |
 | Real-data live exports + SHA-256 manifest | Done | `exports/live/` (see dated report for counts/hashes) |
 | Source register with context-only, excluded and rejected sources | Done | `data-sources/source-register.md`; `/api/sources` |
 | Methodology specification | Done | `specifications/GSI-browser-prototype-methodology.md` |
-| Tests and QA | Done | 155 stdlib tests passing; headless Chrome smoke/screens run; see dated report |
+| Tests and QA | Done | 170 stdlib tests passing (155 + 15 archive tests); headless Chrome smoke/chart/archive checks and screenshots run; see dated reports |
 | Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md` |
 | Local git repository | Initialized and committed locally with portable MinGit 2.56.1.windows.2; **no remote configured and nothing pushed** | Commit hash recorded in the delivery summary and `git log -1`; no remote URL/credentials were supplied and none was invented |
 
@@ -40,6 +41,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 - Evidence is a short, serially dependent, non-independent sample; no significance or predictive validity is claimed.
 - Sessions are coarse, DST-aware time buckets, not an exchange calendar or holiday-aware schedule.
 - Dockerfile was written as a standard wrapper but Docker was not available in the build environment to execute it. Browser QA was run in headless Chrome on the build host.
+- Daily archives are local evidence files: generated trees under `data/daily/` (live) and `data/simulated/daily/` (simulated) are gitignored and must be copied explicitly to move full history to another machine. The committed `data/sample/daily/2026-12-23/` is a SIMULATED format example only. Archives are never deleted automatically; backup retention stays separate from the archive.
 
 ---
 
@@ -82,3 +84,9 @@ Any future stage must ship with: versioned configs, updated methodology/source r
 | 2026-12-23 | Text-only MVP with embedded Python stdlib, SQLite, vanilla JS and Canvas charts | Zero install/CDN dependencies; shareable on systems with Python 3.12+; strict CSP |
 | 2026-12-24 | Treat live evidence and ablation as exploratory only; no predictive claim; no GSI v1.0 approval | Tiny, overlapping, serially dependent sample from a single accumulation window |
 | 2026-12-24 | Remaining docs/scripts/screenshots/exports finalized; no remote/push | No authorized GitHub remote or credentials were supplied |
+| 2026-12-25 | Add permanent UTC daily research archive as a Step 0A requirement: live `data/daily/YYYY-MM-DD/`, simulated `data/simulated/daily/YYYY-MM-DD/`, eight files with exact checksums and manifest | Owner requirement: every day collected must stay inspectable from the dashboard; SQLite remains the authoritative store and the archive is a deterministic idempotent export |
+| 2026-12-25 | Lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED` (or `INTEGRITY_ERROR`); finalize only after all eligible 15/30/60 m outcomes are `RESOLVED` or `UNRESOLVED` | Prevent finalising an incomplete day; never invent future observations |
+| 2026-12-25 | Finalized archives are immutable: late/changed canonical content goes to `_revisions/<date>/<revision-id>/` with audit entry; regeneration from SQLite is explicit and audited | Preserve original evidence and distinguish original scores from later recalculation runs |
+| 2026-12-25 | Historical views read archive files only; same-day comparisons match exact `as_of`, cross-day comparisons match exact UTC time-of-day; no interpolation | Read-only history must not silently recalculate old scores with current configs; compare only matched observations |
+| 2026-12-25 | Commit a small verified SIMULATED sample archive (`data/sample/daily/2026-12-23/`); keep generated live/simulated archive trees gitignored and never auto-deleted | Provide visible proof of format/checksums without committing personal live research state or 100+ MB runtime archives |
+| 2026-12-25 | Permanent daily research archive completed and verified within Step 0A; no remote configured, nothing pushed | Deliverable requested inside Step 0A; `git remote -v` is empty so no push was possible and none was claimed |

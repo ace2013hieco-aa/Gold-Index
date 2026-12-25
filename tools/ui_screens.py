@@ -9,10 +9,10 @@ os.makedirs(outdir, exist_ok=True)
 c = CDP(width=1440, height=1000)
 try:
     c.navigate(url, wait_s=1.5)
-    c.wait_for("document.querySelectorAll('#historyBody tr').length > 1", 25)
+    c.wait_for("document.querySelectorAll('#historyBody tr').length > 1 && document.querySelectorAll('#archiveReadingsBody tr').length > 0", 30)
     for sel, name in [
         ('#overview', 'overview'), ('#factors', 'factors'), ('#context', 'context'),
-        ('#history', 'history'), ('#evidence', 'evidence'), ('#methodology', 'methodology'),
+        ('#history', 'history'), ('#archive', 'archive'), ('#evidence', 'evidence'), ('#methodology', 'methodology'),
     ]:
         offset = c.eval(f"window.scrollY")
         c.eval(f"document.querySelector({sel!r}).scrollIntoView({{block:'start'}})")

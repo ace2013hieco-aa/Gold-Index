@@ -7,8 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from . import db, pipeline, providers
-from .timeutil import format_utc, next_poll_slot, now_utc
+from . import archive, db, pipeline, providers
+from .timeutil import format_utc, next_poll_slot, now_utc, parse_utc
 
 
 def log_line(message: str) -> None:
@@ -38,6 +38,26 @@ def collect_once(root: Path, configs: list[dict[str, Any]], cycle: dict[str, Any
             db.warm_read_cache(conn, [c["config_id"] for c in configs])
         except Exception:  # noqa: BLE001 - warming is only a performance aid
             pass
+        # Persist the day's archive continuously as observations arrive. The
+        # archive is rebuilt from committed SQLite records and written
+        # atomically; an archive failure must never stop live collection.
+        archive_summary: dict[str, Any] | None = None
+        archive_error: str | None = None
+        try:
+            observed_date = parse_utc(cycle["cycle_completed_at"]).date().isoformat()
+            archive_summary = archive.sync_archives(
+                root,
+                conn,
+                configs,
+                db.MODE_LIVE,
+                now=now_dt,
+                dates=[observed_date],
+                resolve=False,
+                check_finalized=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - archive errors are reported, not hidden
+            archive_error = f"{type(exc).__name__}: {exc}"
+            log_line(f"archive error: {archive_error}")
         ok_count = sum(1 for v in (cycle.get("endpoints") or {}).values() if isinstance(v, dict) and v.get("ok"))
         return {
             "row_id": row_id,
@@ -46,6 +66,8 @@ def collect_once(root: Path, configs: list[dict[str, Any]], cycle: dict[str, Any
             "endpoints_ok": ok_count,
             "endpoints_total": len(cycle.get("endpoints") or {}),
             "rebuild": rebuild,
+            "archive": archive_summary,
+            "archive_error": archive_error,
         }
     finally:
         conn.close()

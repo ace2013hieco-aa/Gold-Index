@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import APP_NAME, __version__, collector, context as context_mod, db, export as export_mod, pipeline, providers, simulate as simulate_mod
+from . import APP_NAME, __version__, archive, collector, context as context_mod, db, export as export_mod, pipeline, providers, simulate as simulate_mod
 from .config import ConfigError, load_configs
 from .dashboard import build_dashboard
 from .evidence import compute_evidence, render_evidence_markdown
@@ -273,11 +273,14 @@ def cmd_import_raw(args: argparse.Namespace, root: Path, configs: list[dict[str,
         db.set_meta(conn, "last_import_path", str(path))
         conn.commit()
         rebuild_summary = None
+        now_dt = now_utc()
         if not args.no_rebuild:
-            now_dt = now_utc()
             rebuild_summary = pipeline.rebuild_state(conn, configs, now=now_dt)
             db.set_meta(conn, "last_rebuild_utc", format_utc(now_dt))
             conn.commit()
+        archive_summary = archive.sync_archives(
+            root, conn, configs, db.MODE_LIVE, now=now_dt, resolve=bool(args.no_rebuild), check_finalized=True
+        )
         summary = {
             "path": str(path),
             "inserted": inserted,
@@ -287,6 +290,7 @@ def cmd_import_raw(args: argparse.Namespace, root: Path, configs: list[dict[str,
             "errors": errors[:25],
             "database": str(paths["db"]),
             "rebuild": rebuild_summary,
+            "archive": archive_summary,
         }
     finally:
         conn.close()
@@ -310,6 +314,11 @@ def cmd_import_raw(args: argparse.Namespace, root: Path, configs: list[dict[str,
             )
             if r.get("snapshots_written", 0) == 0:
                 print("  note: no cycles stored yet; snapshots rebuild once cycles exist")
+        a = summary.get("archive") or {}
+        print(
+            f"  archive: dates={len(a.get('dates', []))} written={a.get('written', 0)} "
+            f"unchanged={a.get('unchanged', 0)} revisions={a.get('revisions', 0)}"
+        )
     return 0
 
 
@@ -354,11 +363,15 @@ def cmd_rebuild(args: argparse.Namespace, root: Path, configs: list[dict[str, An
         summary = pipeline.rebuild_state(conn, configs, now=now_dt)
         db.set_meta(conn, "last_rebuild_utc", format_utc(now_dt))
         conn.commit()
+        archive_summary = archive.sync_archives(
+            root, conn, configs, mode, now=now_dt, resolve=False, check_finalized=True
+        )
         payload = {
             "mode": _mode_label(mode),
             "db": str(paths["db"]),
             "rebuilt_at": format_utc(now_dt),
             **summary,
+            "archive": archive_summary,
         }
     finally:
         conn.close()
@@ -369,6 +382,11 @@ def cmd_rebuild(args: argparse.Namespace, root: Path, configs: list[dict[str, An
         print(
             f"  cycles={payload['cycles']} snapshots={payload['snapshots_written']} "
             f"evaluated={payload['valid_snapshots']} outcomes={payload['outcomes']}"
+        )
+        a = payload.get("archive") or {}
+        print(
+            f"  archive: dates={len(a.get('dates', []))} written={a.get('written', 0)} "
+            f"unchanged={a.get('unchanged', 0)} revisions={a.get('revisions', 0)}"
         )
     return 0
 
@@ -427,24 +445,34 @@ def cmd_export(args: argparse.Namespace, root: Path, configs: list[dict[str, Any
             raise ValueError(
                 f"refusing to write {_mode_label(mode)} exports into the {_mode_label(other_mode)} export directory {other_dir}"
             )
+        now_dt = now_utc()
         summary = export_mod.export_to_dir(
             out_dir,
             conn,
             configs,
             mode,
-            now_dt=now_utc(),
+            now_dt=now_dt,
             include_context=not args.no_context,
+        )
+        archive_sync = archive.sync_archives(
+            root, conn, configs, mode, now=now_dt, resolve=False, check_finalized=True
         )
     finally:
         conn.close()
     if args.json:
-        _print_json({k: v for k, v in summary.items() if k != "evidence"})
+        payload = {k: v for k, v in summary.items() if k != "evidence"}
+        payload["archive"] = archive_sync
+        _print_json(payload)
     else:
         if mode == db.MODE_SIMULATED:
             print("SIMULATED DATA — synthetic demonstration only; exports written to the simulated directory.")
         print(f"Exported {summary['rows']} history rows from {summary['mode']} store to {summary['out_dir']}")
         for name in summary["files"]:
             print(f"  - {name}")
+        print(
+            f"  archive: dates={len(archive_sync.get('dates', []))} written={archive_sync.get('written', 0)} "
+            f"unchanged={archive_sync.get('unchanged', 0)} revisions={archive_sync.get('revisions', 0)}"
+        )
     return 0
 
 
@@ -484,6 +512,86 @@ def cmd_simulate(args: argparse.Namespace, root: Path, configs: list[dict[str, A
     return 0
 
 
+def cmd_archive(args: argparse.Namespace, root: Path, configs: list[dict[str, Any]]) -> int:
+    mode = db.MODE_SIMULATED if args.simulated else db.MODE_LIVE
+    now_dt = parse_utc(args.now) if args.now else now_utc()
+    if args.verify:
+        base = archive.archive_paths(root, mode)["base"]
+        dates = [archive.validate_date(args.date)] if args.date else [
+            p.name for p in sorted(base.iterdir(), reverse=True)
+            if p.is_dir() and not p.name.startswith("_") and len(p.name) == 10 and p.name[4] == "-" and p.name[7] == "-"
+        ] if base.is_dir() else []
+        results = []
+        for d in dates:
+            ver = archive.verify_archive(archive.archive_day_dir(root, mode, d), expected_date=d)
+            results.append({
+                "archive_date": d,
+                "ok": ver["ok"],
+                "lifecycle_status": ver["lifecycle_status"],
+                "errors": ver["errors"],
+            })
+        payload = {
+            "mode": _mode_label(mode),
+            "simulated": mode == db.MODE_SIMULATED,
+            "verified_at": format_utc(now_dt),
+            "all_ok": all(r["ok"] for r in results),
+            "results": results,
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            for r in results:
+                mark = "OK" if r["ok"] else "INTEGRITY_ERROR"
+                print(f"{r['archive_date']}: {mark} ({r['lifecycle_status']})")
+                for e in r["errors"][:5]:
+                    print(f"  - {e}")
+            if not results:
+                print("No daily archives found.")
+        return 0 if payload["all_ok"] else 1
+    conn, paths = _open_mode_db(root, mode, must_exist=True)
+    try:
+        if args.regenerate:
+            if not args.date:
+                raise ValueError("--regenerate requires --date YYYY-MM-DD")
+            payload = archive.regenerate_day(
+                root, conn, configs, mode, archive.validate_date(args.date), now=now_dt
+            )
+            payload["mode"] = _mode_label(mode)
+            if args.json:
+                _print_json(payload)
+            else:
+                print(f"Regenerated {payload['mode']} archive for {payload['archive_date']} ({payload['status']})")
+                print(f"  dir={payload['archive_dir']}")
+                print(f"  records={sum(payload['record_counts'].values())}")
+        else:
+            dates = [archive.validate_date(args.date)] if args.date else None
+            payload = archive.sync_archives(
+                root, conn, configs, mode, now=now_dt, dates=dates, resolve=True, check_finalized=True
+            )
+            if args.json:
+                _print_json(payload)
+            else:
+                if mode == db.MODE_SIMULATED:
+                    print("SIMULATED DATA — simulated daily archives live under data/simulated/daily only.")
+                print(f"Daily archives ({payload['mode']}): {len(payload['dates'])} date(s) at {payload['synced_at']}")
+                for r in payload["results"]:
+                    extra = ""
+                    if r.get("revision_recorded"):
+                        extra = f" revision={r['revision']['revision_id']}"
+                    elif r.get("wrote"):
+                        extra = " written"
+                    else:
+                        extra = " unchanged" if not r.get("skipped") else f" skipped ({r['skipped']})"
+                    print(f"  {r['archive_date']}: {r['status']}{extra}")
+                print(
+                    f"  written={payload['written']} unchanged={payload['unchanged']} "
+                    f"revisions={payload['revisions']} integrity_errors={payload['integrity_errors']}"
+                )
+    finally:
+        conn.close()
+    return 0 if payload.get("integrity_errors", 0) == 0 else 1
+
+
 def cmd_run(args: argparse.Namespace, root: Path, configs: list[dict[str, Any]]) -> int:
     import threading
 
@@ -501,6 +609,17 @@ def cmd_run(args: argparse.Namespace, root: Path, configs: list[dict[str, Any]])
         # Validate / initialize live DB and keep the mode label intact.
         conn = db.connect(paths["db"], mode=db.MODE_LIVE)
         conn.close()
+
+    # Catch up daily archives on startup (writes/finalizes old UTC days) using
+    # the explicit write path before the read-only server starts.
+    try:
+        sync_conn = db.connect(paths["db"], mode=mode)
+        try:
+            archive.sync_archives(root, sync_conn, configs, mode, now=now_utc(), resolve=True, check_finalized=True)
+        finally:
+            sync_conn.close()
+    except Exception as exc:  # noqa: BLE001 - keep serving even if archive catch-up fails
+        print(f"Archive startup sync skipped: {type(exc).__name__}: {exc}", flush=True)
 
     # Preload the read cache so the first browser request is fast; any later
     # write (collector poll or CLI rebuild) invalidates it via the WAL signature.
@@ -617,6 +736,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--json", action="store_true")
     p_export.set_defaults(func=cmd_export)
 
+    # archive
+    p_archive = sub.add_parser("archive", help="write, verify or regenerate permanent daily archives")
+    add_root(p_archive)
+    add_sim_flag(p_archive)
+    p_archive.add_argument("--date", default=None, help="UTC archive date YYYY-MM-DD (default: all dates in the store)")
+    p_archive.add_argument("--verify", action="store_true", help="verify checksums and manifest without writing")
+    p_archive.add_argument("--regenerate", action="store_true", help="rebuild one archive day from SQLite (requires --date; audited)")
+    p_archive.add_argument("--now", default=None, help="evaluation cutoff UTC ISO time (default: now)")
+    p_archive.add_argument("--json", action="store_true")
+    p_archive.set_defaults(func=cmd_archive)
+
     # simulate
     p_sim = sub.add_parser("simulate", help="generate the isolated, labelled synthetic demo database")
     add_root(p_sim)
@@ -656,7 +786,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
-    except (ConfigError, db.ModeMismatchError, FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (ConfigError, db.ModeMismatchError, archive.ArchiveIntegrityError, FileNotFoundError, ValueError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

@@ -8,7 +8,7 @@
 
 The Gold Sentiment Index (GSI) is a bounded **directional sentiment reading on a 0–100 scale** (`50` neutral, endpoints reachable, **not a probability**). Step 0A asks one narrow feasibility question: can a browser-based, fully transparent intraday GSI be fed only by free, access-respecting data sources, with honest handling of warm-up, missing data, staleness, and forward-outcome evidence?
 
-This repository is the working answer: a live collector, causal scoring engine, versioned configs, exploratory evidence and offline ablation, SQLite storage, read-only JSON/CSV API, and a six-section dashboard with provenance labels and a persistent simulated-mode banner.
+This repository is the working answer: a live collector, causal scoring engine, versioned configs, exploratory evidence and offline ablation, SQLite storage, a permanent daily research archive, read-only JSON/CSV API, and a seven-section dashboard with provenance labels and a persistent simulated-mode banner.
 
 ---
 
@@ -21,9 +21,10 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Transparent engine:** causal 30-sample rolling baseline pooled across sessions, median/MAD normalization with feature-specific floors, clipping, factor breakdown with contribution points, explicit quality gates and no imputation, irregular-time EMA smoothing (half-life 5 min) with raw and smoothed values separate.
 - **Forward outcomes (exploratory):** simple gold returns at 15/30/60 minutes from the first stored tick at/after the target within a 90-second tolerance; pending/unresolved/frozen rules; no look-ahead.
 - **Evidence:** per-model/horizon counts, directional agreement, Spearman rank correlation, fixed score buckets, and offline leave-one-factor-out ablation (research diagnostic only; live weights never change).
-- **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
-- **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`.
-- **Docs & verification:** methodology specification, source register, dated feasibility report, roadmap, screenshots, 155 stdlib tests, headless-Chrome smoke/screenshot tools.
+- **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, **Historical research archive**, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
+- **Permanent daily archive:** automatic UTC day folders `data/daily/YYYY-MM-DD/` (live) and `data/simulated/daily/YYYY-MM-DD/` (simulated), each with raw data, factor observations, GSI snapshots, forward outcomes, source health, frozen configuration, manifest and SHA-256 checksums; lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; audited revisions; deterministic regeneration from SQLite.
+- **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`; per-day archive exports (CSV/JSON/ZIP).
+- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 170 stdlib tests, headless-Chrome smoke/archive/screenshot tools.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -74,7 +75,8 @@ python run.py run --simulated --port 8770
 # Option B: reproduce the pinned fixture used for the shipped screenshots/exports
 python run.py simulate --minutes 300 --seed 20261223 --end 2026-12-23T21:00:00Z --export
 python run.py run --simulated --port 8770
-```
+
+# The simulated run also writes its isolated archive under data/simulated/daily/.
 
 The shipped fixture has 600 cycles (300 minutes at 30-second cadence), 1,200 snapshots, 900 evaluated snapshots (450 per model) and 2,280 resolved / 420 unresolved outcomes. The live mode can never fall back to it.
 
@@ -88,6 +90,7 @@ The shipped fixture has 600 cycles (300 minutes at 30-second cadence), 1,200 sna
 | **Factor breakdown** | Per-active model: each factor with weight, direction, factor value `F`, **contribution points** `50 × w × F`, and every subfeature's return window, raw return, baseline median/MAD, Z, clipped signal, baseline sample count and status. |
 | **Market & context** | Gold/silver/FX table with source timestamps and provenance, **synthetic USD basket** disclosure (“not official ICE DXY”), compare table vs dampened daily context sources, Treasury 2Y/10Y/spread, daily ECB/Frankfurter cross-check, official FOMC/BEA calendar events, and disclosed gaps (BLS CPI/NFP HTTP 403). |
 | **History** | Custom canvas chart with **stacked panels** — causal GSI (composite vs baseline, 0–100, smoothed with optional raw overlay) above an independently scaled gold $/oz panel — with suppression bands/ticks, session labels and UTC time ticks, a separate-scale legend with latest values, range presets (30m/2h/6h/12h/24h/All), drag-to-zoom / double-click reset, and a hover tooltip with exact values, composite-minus-baseline spread and suppression reason codes. Lines break across suppressed snapshots and data gaps; nothing is interpolated. Below it: a filterable/paginated **observation browser** (model, status, session) with per-row 15m/30m/60m outcomes, resolution status/reason, forward return and provenance; click any row for full snapshot detail. |
+| **Historical archive (read-only)** | Select Today (UTC), Yesterday (UTC), or any archived UTC day; choose a model configuration; view archived composite vs momentum-only baseline and gold price; inspect historical readings and individual factor contributions (including suppressed cycles) with the original config version and hash; view 15/30/60 m outcomes, gaps and suppressed reasons, source health; export the day as CSV/JSON/ZIP; compare days, intraday sessions, composite vs baseline or different model versions on matched observations only (no interpolation), showing configuration versions and comparable counts. Historical views never recalculate old scores with current configs. |
 | **Evidence** | Per-model/horizon exploratory stats (scored, resolved, pending, unresolved, directional agreement, Spearman ρ, score buckets) and the offline leave-one-factor-out ablation table, with “not validation” warnings. |
 | **Methodology & disclosures** | Formula cards, weights, gates, excluded factors, outcome/smoothing/session rules, source register, status-label glossary and limitations. |
 
@@ -144,7 +147,8 @@ Run from the project root (`python run.py <command> ...`). All commands accept `
 | `import-raw` | Idempotently import raw JSONL poll cycles into the live store (default `runtime/raw_polls.jsonl`); rejects simulated-labelled cycles. |
 | `rebuild` | Re-evaluate all raw cycles, persist snapshots (incremental append when unchanged) and resolve outcomes; `--simulated` supported. |
 | `evidence` | Recompute exploratory forward-outcome evidence; `--now`, `--markdown PATH`, `--simulated`, `--json`. |
-| `export` | Write CSV/JSON exports + manifest to `exports/live` or `exports/simulated`; `--out-dir`, `--no-context`. |
+| `export` | Write CSV/JSON exports + manifest to `exports/live` or `exports/simulated`; `--out-dir`, `--no-context`. Also syncs daily archives. |
+| `archive` | Write, verify or regenerate permanent daily archives: `--date YYYY-MM-DD`, `--verify`, `--regenerate --date`, `--simulated`, `--now`, `--json`. Collector, `import-raw`, `rebuild`, `export` and `run` startup also sync archives. |
 | `simulate` | Generate the isolated synthetic fixture (`--minutes`, `--seed`, `--end`, `--export`); never touches the live store. |
 | `status` | Show store, meta, latest score status for live (and simulated summary). |
 
@@ -152,6 +156,8 @@ Examples:
 
 ```sh
 python run.py collect --once
+python run.py archive
+python run.py archive --verify
 python run.py rebuild
 python run.py evidence --markdown reports/live-evidence.md
 python run.py export
@@ -178,6 +184,27 @@ Simulated exports additionally carry `mode: "SIMULATED"`, `simulated: true` and 
 
 ---
 
+## Permanent daily research archive
+
+Every UTC day the application collects data, the complete research record is kept in a self-contained folder:
+
+- **Live:** `data/daily/YYYY-MM-DD/`
+- **Simulated:** `data/simulated/daily/YYYY-MM-DD/` (isolated tree; never mixed with live)
+
+Each folder contains eight files: `manifest.json`, `raw_market_data.jsonl`, `factor_observations.jsonl`, `gsi_snapshots.jsonl`, `forward_outcomes.jsonl`, `source_health.jsonl`, `configuration.json` and `checksums.sha256`. SQLite remains the authoritative store; the archive is a deterministic, idempotent export of committed records with stable record IDs and export checkpoints, so retries and interruptions do not duplicate records.
+
+Lifecycle: `OPEN` (current day, continuously updated) → `PROVISIONAL` (UTC day ended, some outcomes still pending) → `FINALIZED` (all 15/30/60-minute outcomes are `RESOLVED` or explicitly `UNRESOLVED`), or `INTEGRITY_ERROR` when verification fails. A finalized archive is immutable: late data or a rebuild never overwrites it; changed content is stored under `_revisions/<date>/<revision-id>/` with an audit entry in `_audit/audit.jsonl`. Damaged `OPEN`/`PROVISIONAL` folders are repaired from SQLite and audited; damaged finalized folders are reported and require the explicit, audited `python run.py archive --regenerate --date YYYY-MM-DD`. Archives are never deleted automatically.
+
+A verified sample archive built from the deterministic simulated fixture is included at `data/sample/daily/2026-12-23/` (SIMULATED, FINALIZED, 3,692 records). Check it with:
+
+```sh
+python tools/verify_archive.py data/sample/daily/2026-12-23
+```
+
+Storage details, record IDs, finalization rules, API routes and **restore/access steps on another machine** are in [`specifications/daily-research-archive.md`](specifications/daily-research-archive.md). Historical dashboard controls and comparison rules are in [`specifications/historical-dashboard.md`](specifications/historical-dashboard.md). Generated live/simulated archive trees are local research evidence and are gitignored; the committed sample is under `data/sample/`.
+
+---
+
 ## Configuration & versioning
 
 - `configs/gsi-free-composite@0.1.0.json` — SHA-256 `d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002`
@@ -190,7 +217,7 @@ Configs carry weights, direction, subfeature windows/weights/scale floors/sanity
 ## Tests, browser QA and screenshots
 
 ```sh
-# 155 standard-library unit/integration tests (temp stores only; no network required)
+# 170 standard-library unit/integration tests (temp stores only; no network required)
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Headless-Chrome visual/console smoke + screenshots against a running server
@@ -214,9 +241,20 @@ python tools/ui_chart_check.py http://127.0.0.1:8765/ live runtime/screens
 tools/check_ui.sh http://127.0.0.1:8770/ sim
 ```
 
-`tools/ui_chart_check.py` prints `PASS` or `FAIL` for each check and exits with code 1 when any check fails. Add `--no-screens` to skip screenshot output. `tools/check_ui.sh [URL] [mode] [outdir]` runs `ui_smoke.py` and then `ui_chart_check.py` against a running server.
+`tools/ui_chart_check.py` prints `PASS` or `FAIL` for each check and exits with code 1 when any check fails. Add `--no-screens` to skip screenshot output. `tools/check_ui.sh [URL] [mode] [outdir]` runs `ui_smoke.py`, then `ui_chart_check.py`, then `ui_archive_check.py` against a running server.
 
-Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. No test touches the real network; the running live collector is independent.
+### Historical archive checks
+
+```sh
+# Archive section: date selection, read-only labels, chart, readings, factors,
+# gaps, health, exports, suppressed observations, matched comparison
+python tools/ui_archive_check.py http://127.0.0.1:8770/ sim runtime/screens
+python tools/ui_archive_check.py http://127.0.0.1:8765/ live runtime/screens
+```
+
+`tools/ui_archive_check.py` exits 1 on any failed check. It prints `SKIP` for the archive checks when the server has no archived day yet (use `--require-archive` to make that a failure).
+
+Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. `tests/test_archive.py` covers automatic daily folders, UTC date rollover, continuous writing, interruption recovery, idempotent export/no duplicates, manifest consistency, SHA-256 verification, corruption detection, regeneration, outcomes crossing midnight, provisional-to-finalized lifecycle, historical dashboard selection/read-only/config preservation, and live/simulated archive isolation. No test touches the real network; the running live collector is independent.
 
 ---
 
@@ -238,7 +276,8 @@ docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime gsi-st
 ## Sharing and repository status
 
 - The project is self-contained: copy the folder and run `start.bat` / `./start.sh` on a machine with Python 3.12+. A portable zip of the source tree is produced at `dist/gsi-step0a-portable.zip` when available.
-- `runtime/` (databases, WAL/SHM, logs, PIDs, raw import files) is local state and is excluded from git/zip sharing; exports, screenshots, reports and docs are included.
+- `runtime/` (databases, WAL/SHM, logs, PIDs, raw import files) is local state and is excluded from git/zip sharing; exports, screenshots, reports, docs and the verified sample archive (`data/sample/daily/2026-12-23/`) are included.
+- Generated daily archives (`data/daily/`, `data/simulated/daily/`) are local research evidence. Copy those folders explicitly (same relative paths) to see your full history on another machine; see [`specifications/daily-research-archive.md`](specifications/daily-research-archive.md) §11 for verify/restore steps.
 - **No git remote was supplied by the user.** A local git repository may be initialized with a local commit if git is available; no remote is configured and **nothing has been pushed** to GitHub or any other host. To publish later, an authorized remote URL and credentials must be supplied explicitly, then `git remote add origin <url> && git push -u origin <branch>` can be run by the operator. See the dated report for the exact repository status and commit hash.
 - No GitHub remote, credentials or push authorization were invented, and no claim of remote publication is made.
 
@@ -264,23 +303,25 @@ gsi-step0a/
 │  ├─ pipeline.py             rebuild orchestration
 │  ├─ dashboard.py            dashboard/history/snapshot payload builders
 │  ├─ export.py               CSV/JSON exports + manifest
+│  ├─ archive.py              permanent daily archive writer, lifecycle, verify, revisions, comparisons
 │  ├─ simulate.py             deterministic, labelled synthetic fixture
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     155 stdlib unit/integration tests
-├─ tools/                     ui_smoke.py, ui_chart_check.py, check_ui.sh, ui_screens.py, cdp_client.py
-├─ specifications/            GSI-browser-prototype-methodology.md
+├─ tests/                     170 stdlib unit/integration tests
+├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, cdp_client.py
+├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md
 ├─ data-sources/              source-register.md
-├─ reports/                   dated feasibility report and live evidence markdown
+├─ reports/                   dated feasibility report, daily archive report and live evidence markdown
 ├─ exports/live/              real-data exports + manifest
 ├─ exports/simulated/         isolated simulated exports + manifest
-├─ screenshots/               live-*.png and sim-*.png captures
+├─ screenshots/               live-*.png and sim-*.png captures (including *-archive*.png)
+├─ data/sample/daily/         committed verified sample archive (SIMULATED 2026-12-23)
 ├─ runtime/                   local stores/logs (gitignored, created at run time)
 ├─ README.md, ROADMAP.md
 ```
 
-HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`; static routes `/`, `/index.html`, `/styles.css`, `/app.js`, `/favicon.svg`, `/configs/<active-config>`. Only read-only `GET` and `HEAD` are supported; other methods return JSON `405` with `Allow: GET, HEAD`. `GET /api/context?refresh=1` is rejected with JSON `400`: GET handlers never fetch context sources, write caches, resolve outcomes or commit state; cached context is reported as `OK`, `STALE` or `UNAVAILABLE`. Cache refreshes happen only through explicit local write paths (collector, rebuild, export/CLI). Unknown API routes return JSON `404`. Responses use `Cache-Control: no-store` (static: `no-cache`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a strict CSP; Python version disclosure is suppressed. Internal storage keys (`_cycle_id`, `_evaluated`) are stripped from public API payloads. CSV exports prefix string fields beginning with `=`, `+`, `-`, `@`, tab or CR with `'` to neutralize spreadsheet formulas while keeping numeric/boolean fields machine-readable.
+HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`, `/api/archive/dates`, `/api/archive/day`, `/api/archive/compare`, `/api/archive/export`; static routes `/`, `/index.html`, `/styles.css`, `/app.js`, `/favicon.svg`, `/configs/<active-config>`. Only read-only `GET` and `HEAD` are supported; other methods return JSON `405` with `Allow: GET, HEAD`. `GET /api/context?refresh=1` is rejected with JSON `400`: GET handlers never fetch context sources, write caches, resolve outcomes or commit state; cached context is reported as `OK`, `STALE` or `UNAVAILABLE`. Cache refreshes happen only through explicit local write paths (collector, rebuild, export/CLI). Unknown API routes return JSON `404`. Responses use `Cache-Control: no-store` (static: `no-cache`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a strict CSP; Python version disclosure is suppressed. Internal storage keys (`_cycle_id`, `_evaluated`) are stripped from public API payloads. CSV exports prefix string fields beginning with `=`, `+`, `-`, `@`, tab or CR with `'` to neutralize spreadsheet formulas while keeping numeric/boolean fields machine-readable.
 
 ---
 
@@ -294,13 +335,17 @@ HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, 
 6. **Context gaps.** BLS CPI/NFP calendar is unavailable (HTTP 403, not bypassed). Treasury/Frankfurter data are daily context and never enter the live score. Sessions are coarse, DST-aware time buckets, not an exchange holiday calendar.
 7. **Outcome gaps are real.** A missing tick inside the 90-second tolerance yields `UNRESOLVED`; gaps are not filled or interpolated. Pending outcomes remain pending until the target has passed.
 8. **Prototype security/operational scope.** Read-only local server bound to `127.0.0.1` by default; no authentication, multi-user support, broker connectivity, order execution, database migration framework or high-availability guarantees. No paid feeds, API keys, broker OAuth or order execution are implemented.
-9. **Simulated data is never evidence.** It is deterministic synthetic data for UI/software demonstration only, isolated in its own store and exports, with persistent banners and warnings.
+9. **Simulated data is never evidence.** It is deterministic synthetic data for UI/software demonstration only, isolated in its own store, archive and exports, with persistent banners and warnings.
+10. **Archives are local evidence files.** Daily archives live on local disk under `data/daily/` and `data/simulated/daily/`, are never deleted automatically, and are not a remote backup service. Copy the folders (or use your own backup) to keep them on another machine; see the restore steps in `specifications/daily-research-archive.md`.
 
 ---
 
 ## Documentation map
 
-- [`specifications/GSI-browser-prototype-methodology.md`](specifications/GSI-browser-prototype-methodology.md) — full formulas, gates, outcome/evidence/session rules, data modes.
+- [`specifications/GSI-browser-prototype-methodology.md`](specifications/GSI-browser-prototype-methodology.md) — full formulas, gates, outcome/evidence/session rules, data modes, archive rules.
+- [`specifications/daily-research-archive.md`](specifications/daily-research-archive.md) — daily archive storage layout, file schemas, lifecycle, integrity, revisions, restore/access on another machine.
+- [`specifications/historical-dashboard.md`](specifications/historical-dashboard.md) — read-only historical views, comparisons, archive API and screenshots.
 - [`data-sources/source-register.md`](data-sources/source-register.md) — included, context-only, excluded and rejected sources; access-control notes; polling policy.
 - [`reports/2026-12-24-gsi-step0a-feasibility-report.md`](reports/2026-12-24-gsi-step0a-feasibility-report.md) — dated report with final live/simulated counts, evidence highlights, verification and repository status.
+- [`reports/2026-12-25-daily-research-archive.md`](reports/2026-12-25-daily-research-archive.md) — dated report on the permanent daily research archive implementation and verification.
 - [`ROADMAP.md`](ROADMAP.md) — Step 0A completion status, gates, and work that explicitly requires further approval.

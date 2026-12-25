@@ -83,6 +83,7 @@
       <a href="#factors" class="nav-link" data-nav="factors">Factor breakdown</a>
       <a href="#context" class="nav-link" data-nav="context">Market &amp; context</a>
       <a href="#history" class="nav-link" data-nav="history">History</a>
+      <a href="#archive" class="nav-link" data-nav="archive">Historical archive</a>
       <a href="#evidence" class="nav-link" data-nav="evidence">Evidence</a>
       <a href="#methodology" class="nav-link" data-nav="methodology">Methodology</a>
     </div>
@@ -271,6 +272,142 @@
           </div>
         </div>
       </article>
+    </section>
+
+    <section id="archive" class="section" aria-labelledby="archiveTitle">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Permanent daily research archive · read-only</p>
+          <h2 id="archiveTitle" class="section-title">Historical research archive</h2>
+          <p class="section-sub">Choose any archived UTC day to inspect its original observations, gold price history, GSI readings, factor contributions and 15/30/60-minute outcomes. Historical views read the archived files only; old scores are never recalculated with current model parameters.</p>
+        </div>
+        <div class="section-meta" id="archiveMeta"></div>
+      </div>
+
+      <article class="card archive-controls" id="archiveControls">
+        <div class="history-toolbar archive-toolbar">
+          <div class="filter-group">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="archive-today" id="archiveTodayBtn" title="Open today's UTC archive if it exists">Today (UTC)</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="archive-yesterday" id="archiveYesterdayBtn" title="Open yesterday's UTC archive">Yesterday (UTC)</button>
+            <label class="field">
+              <span>Archived date (UTC)</span>
+              <select id="archiveDateSelect" aria-label="Select an archived UTC day"></select>
+            </label>
+            <label class="field">
+              <span>Reading model</span>
+              <select id="archiveModelSelect" aria-label="Model for historical readings"></select>
+            </label>
+          </div>
+          <div class="history-actions">
+            <span id="archiveStatusText" class="counts-text"></span>
+            <a class="btn btn-ghost btn-sm" id="archiveExportCsv" href="#" download>Day CSV</a>
+            <a class="btn btn-ghost btn-sm" id="archiveExportJson" href="#" download>Day JSON</a>
+            <a class="btn btn-ghost btn-sm" id="archiveExportZip" href="#" download>Day ZIP</a>
+          </div>
+        </div>
+        <div id="archiveIntegrity" class="archive-integrity hidden" role="alert"></div>
+        <div id="archiveSummary" class="archive-summary"></div>
+      </article>
+
+      <div id="archiveEmpty" class="archive-empty">Loading archived dates…</div>
+
+      <div id="archiveBody" class="archive-body hidden">
+        <article class="card archive-chart-card">
+          <div class="archive-card-head">
+            <h3 class="card-title">Archived GSI composite vs momentum baseline, and gold price</h3>
+            <span id="archiveChartNote" class="muted"></span>
+          </div>
+          <div class="chart-legend" id="archiveLegend"></div>
+          <div class="archive-chart-wrap">
+            <canvas id="archiveChart" role="img" aria-label="Archived GSI composite and momentum baseline with archived gold price for the selected UTC day"></canvas>
+          </div>
+          <p class="chart-foot" id="archiveChartFoot"></p>
+        </article>
+
+        <div class="archive-grid">
+          <article class="card archive-readings-card" id="archiveReadingsCard">
+            <div class="archive-card-head">
+              <h3 class="card-title">Historical GSI readings &amp; forward outcomes</h3>
+              <span id="archiveReadingsNote" class="muted"></span>
+            </div>
+            <div class="table-scroll archive-table-scroll">
+              <table class="history-table archive-table" id="archiveReadingsTable">
+                <thead>
+                  <tr>
+                    <th>Time (UTC)</th>
+                    <th>Session</th>
+                    <th>Status</th>
+                    <th class="num">Raw</th>
+                    <th class="num">Smoothed</th>
+                    <th class="num">Composite</th>
+                    <th class="num">Baseline</th>
+                    <th class="num">Spread</th>
+                    <th class="num">Gold</th>
+                    <th>15m outcome</th>
+                    <th>30m outcome</th>
+                    <th>60m outcome</th>
+                  </tr>
+                </thead>
+                <tbody id="archiveReadingsBody"></tbody>
+              </table>
+            </div>
+            <p class="chart-foot">Rows show the selected archived model. Composite and Baseline columns come from the archived snapshots for the same observation; gaps and suppressed readings stay blank and are never interpolated. Click a row to inspect its factor contributions.</p>
+          </article>
+
+          <article class="card archive-factors-card" id="archiveFactorsCard">
+            <div class="archive-card-head">
+              <h3 class="card-title">Archived factor contributions</h3>
+              <span id="archiveFactorsNote" class="muted"></span>
+            </div>
+            <label class="field archive-observation-field">
+              <span>Inspect an archived observation</span>
+              <select id="archiveObservationSelect" aria-label="Select an archived observation to inspect factors"></select>
+            </label>
+            <div id="archiveFactors"></div>
+          </article>
+        </div>
+
+        <div class="archive-grid">
+          <article class="card archive-gaps-card" id="archiveGapsCard">
+            <div class="archive-card-head">
+              <h3 class="card-title">Data gaps &amp; suppressed readings</h3>
+              <span id="archiveGapsNote" class="muted"></span>
+            </div>
+            <div id="archiveGaps"></div>
+          </article>
+          <article class="card archive-health-card" id="archiveHealthCard">
+            <div class="archive-card-head">
+              <h3 class="card-title">Source health (archived day)</h3>
+              <span id="archiveHealthNote" class="muted"></span>
+            </div>
+            <div id="archiveHealth"></div>
+          </article>
+        </div>
+
+        <article class="card archive-compare-card" id="archiveCompareCard">
+          <div class="archive-card-head">
+            <h3 class="card-title">Historical comparisons</h3>
+            <span class="muted">Matched observations only · no interpolation</span>
+          </div>
+          <div class="archive-compare-controls">
+            <div class="archive-compare-side">
+              <div class="archive-side-label">Selection A</div>
+              <label class="field"><span>Day A</span><select id="archiveCompareA" aria-label="Compare day A"></select></label>
+              <label class="field"><span>Session A</span><select id="archiveCompareSessionA" aria-label="Compare session A"></select></label>
+              <label class="field"><span>Model A</span><select id="archiveCompareModelA" aria-label="Compare model A"></select></label>
+            </div>
+            <div class="archive-compare-side">
+              <div class="archive-side-label">Selection B</div>
+              <label class="field"><span>Day B</span><select id="archiveCompareB" aria-label="Compare day B"></select></label>
+              <label class="field"><span>Session B</span><select id="archiveCompareSessionB" aria-label="Compare session B"></select></label>
+              <label class="field"><span>Model B</span><select id="archiveCompareModelB" aria-label="Compare model B"></select></label>
+            </div>
+            <button type="button" class="btn btn-gold btn-sm" id="archiveCompareBtn" data-action="archive-compare">Compare matched observations</button>
+          </div>
+          <div id="archiveCompareResult" class="archive-compare-result"></div>
+          <p class="chart-foot">Same-day selections match by exact UTC timestamp; day-to-day selections match by exact UTC time-of-day. Only matched observations are used for matched metrics; PENDING and UNRESOLVED outcomes are never filled. The response always shows the model configuration version and SHA-256 plus the number of comparable observations.</p>
+        </article>
+      </div>
     </section>
 
     <section id="evidence" class="section" aria-labelledby="evidenceTitle">

@@ -1,0 +1,149 @@
+{
+  "application_version": "0.1.0",
+  "archive_date": "2026-12-23",
+  "checkpoint": {
+    "content_sha256": "7c5e0d8943ef53180e06d00b3cc4f245070305e14f67281341b9394160312172",
+    "last_cycle_id": 164,
+    "pending_outcomes": 0,
+    "record_ids_sha256": "deee925d8d3031baecd47a7fa440b69d896ed89869c4307d1b663d73bc3df3df"
+  },
+  "created_utc": "2026-12-25T11:22:28.406571Z",
+  "database_schema_version": 1,
+  "files": [
+    {
+      "bytes": 1096294,
+      "file": "raw_market_data.jsonl",
+      "sha256": "68d1d8fb2c4c541e7d152acf6b269c8337edee396df2ec51906f1a5add1789bc"
+    },
+    {
+      "bytes": 2594230,
+      "file": "factor_observations.jsonl",
+      "sha256": "7257eab0ae60f6cf9f8d9d11f0350ac312995d89321ab153c792374b1a456b72"
+    },
+    {
+      "bytes": 628712,
+      "file": "gsi_snapshots.jsonl",
+      "sha256": "9cea46543c155637d79d9ba8eda50cf9dec8bd31263c772dde4f91520080bce8"
+    },
+    {
+      "bytes": 71262,
+      "file": "forward_outcomes.jsonl",
+      "sha256": "2c75354879603e9e45ad1c0fd1aa139b1b4e643334cd2d7ca1faeb331c71b9a3"
+    },
+    {
+      "bytes": 703983,
+      "file": "source_health.jsonl",
+      "sha256": "90163d046efcfd24c2f7999be9e7205198e653921c77112da0c7996958a82a05"
+    },
+    {
+      "bytes": 15684,
+      "file": "configuration.json",
+      "sha256": "7c4e66c1e68b7d87a2dcdedf3aeb47cab24194f2769a881aec49df1a7d91a9f0"
+    }
+  ],
+  "finalized_utc": "2026-12-25T11:22:28.406571Z",
+  "lifecycle_status": "FINALIZED",
+  "mode": "SIMULATED",
+  "model_config_hashes": {
+    "gsi-free-composite@0.1.0": [
+      "d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002"
+    ],
+    "gsi-momentum-baseline@0.1.0": [
+      "6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36"
+    ]
+  },
+  "record_count_total": 3692,
+  "record_counts": {
+    "factor_observations.jsonl": 656,
+    "forward_outcomes.jsonl": 84,
+    "gsi_snapshots.jsonl": 328,
+    "raw_market_data.jsonl": 1312,
+    "source_health.jsonl": 1312
+  },
+  "schema_version": "gsi.daily-archive-manifest/0.1",
+  "simulated": true,
+  "source_health_summary": {
+    "cad_per_usd": {
+      "endpoint": "cad_per_usd",
+      "failed": 0,
+      "instrument": "CAD per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "chf_per_usd": {
+      "endpoint": "chf_per_usd",
+      "failed": 0,
+      "instrument": "CHF per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "eur_per_usd": {
+      "endpoint": "eur_per_usd",
+      "failed": 0,
+      "instrument": "EUR per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "gbp_per_usd": {
+      "endpoint": "gbp_per_usd",
+      "failed": 0,
+      "instrument": "GBP per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "gold_usd": {
+      "endpoint": "gold_usd",
+      "failed": 0,
+      "instrument": "Gold (XAU/USD)",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "jpy_per_usd": {
+      "endpoint": "jpy_per_usd",
+      "failed": 0,
+      "instrument": "JPY per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "sek_per_usd": {
+      "endpoint": "sek_per_usd",
+      "failed": 0,
+      "instrument": "SEK per USD",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    },
+    "silver_usd": {
+      "endpoint": "silver_usd",
+      "failed": 0,
+      "instrument": "Silver (XAG/USD)",
+      "invalid": 0,
+      "last_success_utc": "2026-12-23T16:59:30.000000Z",
+      "observations": 164,
+      "ok": 164,
+      "stale": 0
+    }
+  },
+  "updated_utc": "2026-12-25T11:22:28.406571Z",
+  "warning": "SIMULATED DATA — synthetic demonstration only; not real market observations."
+}

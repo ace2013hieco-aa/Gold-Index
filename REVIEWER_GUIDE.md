@@ -20,12 +20,14 @@ Runtime needs only Python 3.12 standard library, SQLite and a browser. No pip in
 | `gsi/dashboard.py` | Builds dashboard payloads and history series, including `reason_codes` for suppressed points. |
 | `gsi/server.py` | Read-only HTTP API and static file server (default `127.0.0.1:8765`). |
 | `gsi/context.py`, `gsi/export.py`, `gsi/simulate.py` | Context data, CSV/JSON exports + manifest, isolated simulated data. |
+| `gsi/archive.py` | Permanent daily archive: UTC day folders (`data/daily/`, `data/simulated/daily/`), lifecycle, checksums, revisions/audit, verification, regeneration, read-only day access and matched comparisons. |
 | `configs/*.json` | Versioned model parameters (weights, gates, smoothing, horizons). Config hash is tracked. |
 | `web/index.html`, `web/app.js`, `web/styles.css` | Vanilla JS dashboard. `app.js` holds the chart, interaction and tooltip code. |
-| `tests/` | 155 `unittest` tests. No network access. |
-| `tools/ui_smoke.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke checks and screenshot capture. |
-| `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, dated evidence reports, roadmap, source register. |
-| `exports/`, `screenshots/` | Generated CSV/JSON exports and dashboard captures (live and simulated). |
+| `tests/` | 170 `unittest` tests (155 original + 15 archive tests). No network access. |
+| `tools/ui_smoke.py`, `tools/ui_chart_check.py`, `tools/ui_archive_check.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke, chart and historical-archive checks, screenshot capture. |
+| `tools/verify_archive.py` | Verifies any archive folder, including the committed sample `data/sample/daily/2026-12-23/`. |
+| `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, dated reports, roadmap, source register. |
+| `exports/`, `screenshots/`, `data/sample/` | Generated CSV/JSON exports, dashboard and archive captures, verified SIMULATED sample archive. |
 
 ## Architecture
 
@@ -45,7 +47,8 @@ Gold-API.com (8 endpoints)
 
 - Two models run independently: a Free-Data Composite (gold 0.60, synthetic USD basket 0.25, silver 0.15) and a Gold Momentum Baseline (gold 1.00).
 - Every read endpoint is side-effect free: no fetching, no writes, no outcome resolution. The collector or an explicit CLI write refreshes caches.
-- Live and simulated modes use separate SQLite stores and separate exports. Simulated data cannot enter live.
+- Live and simulated modes use separate SQLite stores, separate exports and separate daily archive trees (`data/daily/` vs `data/simulated/daily/`). Simulated data cannot enter live.
+- Daily archives are deterministic exports of committed SQLite records with lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; finalized days are immutable (changes go to audited `_revisions/`), and the dashboard's Historical archive section reads archive files only.
 - When any quality gate fails, the score is suppressed and the line breaks. Nothing is interpolated.
 
 ## Run and test
@@ -63,6 +66,10 @@ python run.py run --simulated --port 8770
 # Optional browser checks against a running server (needs Chrome)
 python tools/ui_smoke.py http://127.0.0.1:8770/
 python tools/ui_screens.py http://127.0.0.1:8770/ sim runtime/screens
+python tools/ui_archive_check.py http://127.0.0.1:8770/ sim runtime/screens
+
+# Verify a daily archive folder (sample included)
+python tools/verify_archive.py data/sample/daily/2026-12-23
 ```
 
 Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `run.py run`.
@@ -78,6 +85,7 @@ Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `
 7. **Outcome gaps.** A missing tick in the 90-second tolerance gives `UNRESOLVED`; gaps are not filled.
 8. **Security scope.** Local server, no authentication, no multi-user support, no broker or trading code. Do not expose it to untrusted networks.
 9. **Simulated data is never evidence.** It exists only for UI demonstration.
+10. **Archives are local files.** Generated archive trees under `data/daily/` and `data/simulated/daily/` are gitignored local evidence and are never auto-deleted; copy them explicitly to restore history on another machine (see `specifications/daily-research-archive.md`).
 
 ## Zip contents
 

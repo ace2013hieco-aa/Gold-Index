@@ -126,14 +126,14 @@
   // ===================================================================
   function badgeClass(status) {
     const k = String(status == null ? '' : status).toUpperCase();
-    if (k === 'LIVE' || k === 'SCORED' || k === 'ACTIVE' || k === 'RESOLVED' || k === 'PASS') return 'badge-live';
-    if (k === 'OK') return 'badge-ok';
+    if (k === 'LIVE' || k === 'SCORED' || k === 'ACTIVE' || k === 'RESOLVED' || k === 'PASS' || k === 'OPEN') return 'badge-live';
+    if (k === 'OK' || k === 'FINALIZED') return 'badge-ok';
     if (k === 'SIMULATED') return 'badge-simulated';
     if (k === 'HISTORICAL' || k === 'RECENT') return 'badge-historical';
     if (k === 'DELAYED') return 'badge-delayed';
     if (k === 'SCHEDULED') return 'badge-scheduled';
-    if (k === 'STALE' || k === 'PENDING' || k === 'PARTIAL') return 'badge-stale';
-    if (k === 'UNAVAILABLE' || k === 'SUPPRESSED' || k === 'MISSING' || k === 'UNRESOLVED' || k === 'FAILED') return 'badge-unavailable';
+    if (k === 'STALE' || k === 'PENDING' || k === 'PARTIAL' || k === 'PROVISIONAL') return 'badge-stale';
+    if (k === 'UNAVAILABLE' || k === 'SUPPRESSED' || k === 'MISSING' || k === 'UNRESOLVED' || k === 'FAILED' || k === 'INTEGRITY_ERROR' || k === 'INTEGRITY ERROR') return 'badge-unavailable';
     if (k === 'EXCLUDED') return 'badge-excluded';
     return 'badge-neutral';
   }
@@ -194,6 +194,23 @@
     evidenceError: null,
     history: null,
     historyError: null,
+    archiveDates: null,
+    archiveDatesError: null,
+    archiveDay: null,
+    archiveDayError: null,
+    archiveSelectedDate: null,
+    archiveModel: null,
+    archiveCycle: null,
+    archiveFactors: null,
+    archiveFactorsKey: null,
+    archiveLoading: false,
+    archiveSeq: 0,
+    archiveCompareSeq: 0,
+    archiveCompare: null,
+    archiveCompareError: null,
+    archiveCompareLoading: false,
+    archiveCompareDateA: null,
+    archiveCompareDateB: null,
     historyQuery: { model: 'all', status: 'all', session: 'all', page: 1, page_size: 25 },
     selectedModel: null,
     showRaw: false,
@@ -2677,6 +2694,812 @@
     }
   }
   // ===================================================================
+  // Permanent daily research archive (read-only historical browser)
+  // ===================================================================
+  const ARCHIVE_SESSION_OPTIONS = [
+    ['all', 'All sessions'], ['overlap', 'Overlap (08–12 ET)'], ['new_york', 'New York (12–17 ET)'],
+    ['london', 'London (03–08 ET)'], ['asia', 'Asia (19–03 ET)'], ['off_hours', 'Off-hours (17–19 ET)'],
+    ['closed', 'Closed (weekend)'],
+  ];
+
+  function archiveEntryFor(date) {
+    const list = (state.archiveDates && state.archiveDates.dates) || [];
+    return list.find((d) => d.archive_date === date) || null;
+  }
+
+  function archiveErrorText(err) {
+    return err && err.message ? err.message : String(err);
+  }
+
+  function populateArchiveDateSelect() {
+    const sel = $('#archiveDateSelect');
+    if (!sel) return;
+    const list = (state.archiveDates && state.archiveDates.dates) || [];
+    const opts = list.map((d) => h('option', { value: d.archive_date }, d.archive_date + ' · ' + d.lifecycle_status));
+    if (!opts.length) opts.push(h('option', { value: '' }, 'No archived days yet'));
+    setChildren(sel, opts);
+    sel.value = state.archiveSelectedDate && list.some((d) => d.archive_date === state.archiveSelectedDate) ? state.archiveSelectedDate : (list[0] ? list[0].archive_date : '');
+  }
+
+  async function loadArchiveDates() {
+    try {
+      const data = await getJSON('/api/archive/dates');
+      state.archiveDates = data;
+      state.archiveDatesError = null;
+    } catch (err) {
+      state.archiveDates = null;
+      state.archiveDatesError = archiveErrorText(err);
+      renderArchive();
+      return;
+    }
+    populateArchiveDateSelect();
+    const list = (state.archiveDates.dates || []);
+    const hasDate = (d) => !!d && list.some((x) => x.archive_date === d);
+    const firstDate = list[0] ? list[0].archive_date : null;
+    state.archiveCompareDateA = hasDate(state.archiveCompareDateA) ? state.archiveCompareDateA
+      : (hasDate(state.archiveSelectedDate) ? state.archiveSelectedDate : firstDate);
+    state.archiveCompareDateB = hasDate(state.archiveCompareDateB) ? state.archiveCompareDateB : firstDate;
+    populateArchiveCompareDates();
+    const target = hasDate(state.archiveSelectedDate) ? state.archiveSelectedDate : firstDate;
+    if (target) {
+      state.archiveSelectedDate = target;
+      await loadArchiveDay(target);
+    } else {
+      state.archiveDay = null;
+      state.archiveDayError = null;
+      renderArchive();
+    }
+  }
+
+  function selectArchiveDate(date) {
+    if (!date) return;
+    state.archiveSelectedDate = date;
+    const entry = archiveEntryFor(date);
+    if (!entry) {
+      state.archiveDay = null;
+      state.archiveDayError = 'No archive exists for UTC date ' + date + ' yet. A daily folder is created automatically as observations arrive. Live and simulated archives are kept separate.';
+      const sel = $('#archiveDateSelect');
+      if (sel) sel.value = '';
+      renderArchive();
+      return;
+    }
+    const sel = $('#archiveDateSelect');
+    if (sel) sel.value = date;
+    loadArchiveDay(date);
+  }
+
+  async function loadArchiveDay(date) {
+    const seq = ++state.archiveSeq;
+    state.archiveLoading = true;
+    try {
+      const data = await getJSON('/api/archive/day?date=' + encodeURIComponent(date));
+      if (seq !== state.archiveSeq) return;
+      state.archiveDay = data;
+      state.archiveDayError = null;
+      const models = data.models || [];
+      const keepModel = models.some((m) => m.config_id === state.archiveModel);
+      if (!keepModel) {
+        const comp = models.find((m) => m.model_id === 'gsi-free-composite') || models[0];
+        state.archiveModel = comp ? comp.config_id : null;
+      }
+      const snaps = (data.snapshots || []).filter((s) => s.config_id === state.archiveModel);
+      const chosen = snaps.slice().reverse().find((s) => s.evaluated) || snaps[snaps.length - 1] || null;
+      state.archiveCycle = chosen ? chosen.cycle_id : null;
+      state.archiveFactors = null;
+      state.archiveFactorsKey = null;
+    } catch (err) {
+      if (seq !== state.archiveSeq) return;
+      state.archiveDay = null;
+      state.archiveDayError = archiveErrorText(err);
+    } finally {
+      if (seq === state.archiveSeq) {
+        state.archiveLoading = false;
+        renderArchive();
+        if (state.archiveDay && state.archiveDay.usable && state.archiveModel && state.archiveCycle != null) {
+          loadArchiveFactors(state.archiveModel, state.archiveCycle);
+        }
+      }
+    }
+  }
+
+  async function loadArchiveFactors(configId, cycleId) {
+    const day = state.archiveDay;
+    if (!day || !day.usable) return;
+    const key = configId + '|' + cycleId;
+    state.archiveModel = configId;
+    state.archiveCycle = Number(cycleId);
+    state.archiveFactorsKey = key;
+    const modelSel = $('#archiveModelSelect');
+    if (modelSel) modelSel.value = configId;
+    const obsSel = $('#archiveObservationSelect');
+    if (obsSel) obsSel.value = key;
+    renderArchiveReadings();
+    try {
+      const qs = 'date=' + encodeURIComponent(day.archive_date)
+        + '&include_factors=1&config_id=' + encodeURIComponent(configId)
+        + '&cycle_id=' + encodeURIComponent(String(cycleId));
+      const data = await getJSON('/api/archive/day?' + qs);
+      if (state.archiveFactorsKey !== key) return;
+      state.archiveFactors = { key, factors: data.factor_observations || [], error: null };
+    } catch (err) {
+      if (state.archiveFactorsKey !== key) return;
+      state.archiveFactors = { key, factors: [], error: archiveErrorText(err) };
+    }
+    renderArchiveFactors();
+  }
+
+  function archiveExportLinks(day) {
+    const usable = !!(day && day.usable && day.archive_date);
+    for (const [id, fmt] of [['#archiveExportCsv', 'csv'], ['#archiveExportJson', 'json'], ['#archiveExportZip', 'zip']]) {
+      const a = $(id);
+      if (!a) continue;
+      if (usable) a.href = '/api/archive/export?date=' + encodeURIComponent(day.archive_date) + '&format=' + fmt;
+      else a.removeAttribute('href');
+    }
+  }
+
+  function renderArchiveChartLegend(day) {
+    const host = $('#archiveLegend');
+    if (!host) return;
+    if (!day || !day.usable) { clear(host); return; }
+    const items = [
+      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch' }), 'Composite GSI (archived smoothed)'),
+      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch blue' }), 'Momentum baseline GSI'),
+      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch silver' }), 'Gold price (USD/oz)'),
+    ];
+    setChildren(host, items);
+  }
+
+  function drawArchiveChart() {
+    const canvas = $('#archiveChart');
+    if (!canvas) return;
+    const day = state.archiveDay;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const wrap = canvas.parentElement;
+    const cssW = Math.max(320, Math.floor((wrap && wrap.clientWidth) || 640));
+    const cssH = Math.max(220, Math.floor((wrap && wrap.clientHeight) || 340));
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
+      canvas.width = Math.floor(cssW * dpr);
+      canvas.height = Math.floor(cssH * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    if (!day || !day.usable) return;
+    const series = day.series || {};
+    const models = series.models || {};
+    const modelList = day.models || [];
+    const compId = (modelList.find((m) => m.model_id === 'gsi-free-composite') || {}).config_id;
+    const baseId = (modelList.find((m) => m.model_id === 'gsi-momentum-baseline') || {}).config_id;
+    const comp = (compId && models[compId]) || [];
+    const base = (baseId && models[baseId]) || [];
+    const gold = series.gold || [];
+    const allTimes = [];
+    for (const p of comp) { const t = parseMs(p.t); if (t != null) allTimes.push(t); }
+    for (const p of base) { const t = parseMs(p.t); if (t != null) allTimes.push(t); }
+    for (const p of gold) { const t = parseMs(p.t); if (t != null) allTimes.push(t); }
+    const note = $('#archiveChartNote');
+    if (!allTimes.length) {
+      if (note) note.textContent = 'No archived timestamps for this day.';
+      return;
+    }
+    if (note) note.textContent = '';
+    const tMin = Math.min.apply(null, allTimes);
+    const tMax = Math.max.apply(null, allTimes);
+    const span = Math.max(1, tMax - tMin);
+    const padL = 54, padR = 16, padT = 16, padB = 24, gap = 18;
+    const plotW = Math.max(50, cssW - padL - padR);
+    const usableH = Math.max(100, cssH - padT - padB - gap);
+    const gsiH = usableH * 0.62;
+    const goldTop = padT + gsiH + gap;
+    const goldH = usableH - gsiH;
+    const xOf = (t) => padL + ((t - tMin) / span) * plotW;
+    const yGsi = (v) => padT + (1 - clamp(Number(v), 0, 100) / 100) * gsiH;
+    const goldVals = gold.map((g) => Number(g.v)).filter((v) => Number.isFinite(v));
+    let gMin = goldVals.length ? Math.min.apply(null, goldVals) : 0;
+    let gMax = goldVals.length ? Math.max.apply(null, goldVals) : 1;
+    if (gMax === gMin) { gMax += 1; gMin -= 1; }
+    const yGold = (v) => goldTop + (1 - (Number(v) - gMin) / (gMax - gMin)) * goldH;
+
+    // Panels and grid.
+    ctx.fillStyle = 'rgba(8, 13, 21, 0.4)';
+    ctx.fillRect(padL, padT, plotW, gsiH);
+    ctx.fillRect(padL, goldTop, plotW, goldH);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = '#7f8ea5';
+    ctx.textAlign = 'right';
+    for (const v of [0, 25, 50, 75, 100]) {
+      const y = yGsi(v);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+      ctx.fillText(String(v), padL - 6, y + 3);
+    }
+    for (const v of [gMax, (gMax + gMin) / 2, gMin]) {
+      const y = yGold(v);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+      ctx.fillText('$' + Number(v).toFixed(2), padL - 6, y + 3);
+    }
+    // 50 line emphasis.
+    ctx.strokeStyle = 'rgba(232, 180, 74, 0.24)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(padL, yGsi(50)); ctx.lineTo(padL + plotW, yGsi(50)); ctx.stroke();
+    ctx.setLineDash([]);
+    // Time ticks.
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7f8ea5';
+    for (let i = 0; i <= 4; i++) {
+      const t = tMin + (span * i) / 4;
+      const x = xOf(t);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, goldTop + goldH); ctx.stroke();
+      const d = new Date(t);
+      ctx.fillText(pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()), x, cssH - 7);
+    }
+
+    const GAP_MS = 120000;
+    function drawSeries(points, valueFn, yFn, color, width, dash) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (dash) ctx.setLineDash(dash);
+      let started = false;
+      let prevT = null;
+      ctx.beginPath();
+      for (const p of points) {
+        const t = parseMs(p.t);
+        const v = valueFn(p);
+        if (t == null || v == null || !Number.isFinite(Number(v))) { started = false; prevT = null; continue; }
+        const x = xOf(t);
+        const y = yFn(v);
+        if (!started || (prevT != null && t - prevT > GAP_MS)) { ctx.moveTo(x, y); started = true; }
+        else ctx.lineTo(x, y);
+        prevT = t;
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Gold panel line first.
+    drawSeries(gold, (p) => p.v, yGold, '#b7c4d6', 1.5);
+    // Composite and baseline break on suppressed/gap points (null values).
+    drawSeries(base, (p) => (p.evaluated ? p.smoothed : null), yGsi, '#6cb6ff', 1.6);
+    drawSeries(comp, (p) => (p.evaluated ? p.smoothed : null), yGsi, '#e8b44a', 2.2);
+    const foot = $('#archiveChartFoot');
+    if (foot) {
+      foot.textContent = 'Archived day ' + day.archive_date + ' · ' + comp.length + ' composite and ' + base.length + ' baseline snapshot(s) · ' + gold.length + ' gold quote(s). Lines break at suppressed readings and data gaps; nothing is interpolated or recalculated.';
+    }
+  }
+
+  function renderArchiveMeta() {
+    const host = $('#archiveMeta');
+    if (!host) return;
+    const day = state.archiveDay;
+    const items = [];
+    items.push(h('span', { class: 'pill-inline info' }, 'Read-only historical view'));
+    if (state.archiveDates && state.archiveDates.mode) items.push(badge(state.archiveDates.simulated ? 'SIMULATED' : 'HISTORICAL', 'Archive data mode'));
+    if (day && day.archive_date) items.push(h('span', { class: 'pill-inline' }, 'Day ' + day.archive_date));
+    if (day && day.manifest) items.push(badge(day.manifest.lifecycle_status || '—'));
+    setChildren(host, items);
+  }
+
+  function renderArchiveSummary() {
+    const host = $('#archiveSummary');
+    const statusHost = $('#archiveStatusText');
+    if (!host) return;
+    const day = state.archiveDay;
+    const entry = state.archiveDates && state.archiveSelectedDate ? archiveEntryFor(state.archiveSelectedDate) : null;
+    const manifest = day && day.manifest ? day.manifest : null;
+    const stats = [];
+    function stat(label, value, sub) {
+      stats.push(h('div', { class: 'archive-stat' },
+        h('span', null, label),
+        h('b', null, value),
+        sub ? h('small', null, sub) : null
+      ));
+    }
+    const date = (day && day.archive_date) || state.archiveSelectedDate || '—';
+    const lifecycle = (day && day.integrity && day.integrity.lifecycle_status) || (manifest && manifest.lifecycle_status) || (entry && entry.lifecycle_status) || '—';
+    stat('Archived UTC day', date, (state.archiveDates && state.archiveDates.simulated ? 'SIMULATED archive tree' : 'LIVE archive tree'));
+    stat('Lifecycle', lifecycle, manifest && manifest.finalized_utc ? 'Finalized ' + fmtUtcDateTime(manifest.finalized_utc) : (lifecycle === 'OPEN' ? 'Still collecting observations' : (lifecycle === 'PROVISIONAL' ? 'Waiting for 15/30/60m outcomes to mature' : '')));
+    if (manifest) {
+      const counts = manifest.record_counts || {};
+      stat('Archived records', int(manifest.record_count_total), `${int(counts['gsi_snapshots.jsonl'])} snapshots · ${int(counts['factor_observations.jsonl'])} factor rows · ${int(counts['forward_outcomes.jsonl'])} outcomes`);
+      const hashes = manifest.model_config_hashes || {};
+      const hashLines = Object.keys(hashes).map((k) => k + ' [' + String((hashes[k] || [])[0] || '').slice(0, 12) + '…]');
+      stat('Model configuration', Object.keys(hashes).length + ' config(s)', hashLines.join(' · '));
+      const health = manifest.source_health_summary || {};
+      const eps = Object.keys(health);
+      const ok = eps.reduce((acc, k) => acc + Number(health[k].ok || 0), 0);
+      const total = eps.reduce((acc, k) => acc + Number(health[k].observations || 0), 0);
+      const failed = eps.reduce((acc, k) => acc + Number(health[k].failed || 0), 0);
+      stat('Source health', int(ok) + ' / ' + int(total) + ' OK', eps.length + ' endpoint(s) · ' + int(failed) + ' failed');
+      stat('Integrity', 'Verified', 'SHA-256 checksums and manifest counts match');
+    } else if (day && day.integrity) {
+      stat('Integrity', 'FAILED', (day.integrity.errors || []).slice(0, 2).join('; '));
+    }
+    setChildren(host, stats);
+    if (statusHost) {
+      if (state.archiveDayError) statusHost.textContent = 'Archive unavailable';
+      else if (manifest) statusHost.textContent = `${manifest.lifecycle_status} · updated ${fmtUtcTime(manifest.updated_utc)} UTC · read-only`;
+      else statusHost.textContent = '';
+    }
+  }
+
+  function renderArchiveReadings() {
+    const body = $('#archiveReadingsBody');
+    const note = $('#archiveReadingsNote');
+    const day = state.archiveDay;
+    if (!body) return;
+    if (!day || !day.usable) { setChildren(body); if (note) note.textContent = ''; return; }
+    const modelId = state.archiveModel;
+    const snaps = (day.snapshots || []).filter((s) => s.config_id === modelId).sort((a, b) => (parseMs(b.as_of) || 0) - (parseMs(a.as_of) || 0));
+    const compMap = {}; const baseMap = {};
+    for (const s of day.snapshots || []) {
+      if (s.model_id === 'gsi-free-composite') compMap[s.as_of] = s.smoothed_gsi;
+      if (s.model_id === 'gsi-momentum-baseline') baseMap[s.as_of] = s.smoothed_gsi;
+    }
+    const outcomesMap = {};
+    for (const o of day.outcomes || []) outcomesMap[o.config_id + '|' + o.cycle_id + '|' + o.horizon_minutes] = o;
+    const goldByCycle = {};
+    for (const g of (day.series && day.series.gold) || []) { if (g.cycle_id != null) goldByCycle[g.cycle_id] = g.v; }
+    const limit = 250;
+    const shown = snaps.slice(0, limit);
+    if (note) {
+      const model = (day.models || []).find((m) => m.config_id === modelId);
+      note.textContent = model ? `${model.display_name} v${model.model_version} · showing latest ${shown.length} of ${snaps.length} observation(s)` : `showing latest ${shown.length} of ${snaps.length}`;
+    }
+    if (!shown.length) {
+      setChildren(body, h('tr', null, h('td', { colspan: '12', class: 'empty-cell' }, 'No archived snapshots for this model on this day.')));
+      return;
+    }
+    const trs = shown.map((s) => {
+      const oc = (hzn) => outcomesMap[s.config_id + '|' + s.cycle_id + '|' + hzn] || null;
+      const comp = isNum(compMap[s.as_of]) ? compMap[s.as_of] : null;
+      const bse = isNum(baseMap[s.as_of]) ? baseMap[s.as_of] : null;
+      const spread = (isNum(comp) && isNum(bse)) ? Number(comp) - Number(bse) : null;
+      const scored = !!s.evaluated;
+      const selected = s.config_id === state.archiveModel && Number(s.cycle_id) === Number(state.archiveCycle);
+      return h('tr', {
+        class: (scored ? '' : 'suppressed-row ') + (selected ? 'selected-row' : ''),
+        dataset: { action: 'archive-inspect', configId: s.config_id, cycleId: String(s.cycle_id) },
+        tabindex: '0', role: 'button',
+        'aria-label': 'Inspect archived factor contributions at ' + fmtUtcTime(s.as_of) + ' UTC',
+      },
+        h('td', null, h('div', { class: 'time-cell' }, h('b', null, fmtUtcTime(s.as_of) + ' UTC'), h('span', null, 'cycle #' + s.cycle_id))),
+        h('td', null, (s.session_label || s.session || '—') + (s.low_liquidity ? ' · low' : '')),
+        h('td', null, badge(scored ? 'SCORED' : 'SUPPRESSED', scored ? '' : ((s.suppression_reason_codes || []).join(', ')))),
+        h('td', { class: 'num' }, scored ? n(s.raw_gsi, 2) : '—'),
+        h('td', { class: 'num' }, scored ? n(s.smoothed_gsi, 2) : '—'),
+        h('td', { class: 'num' }, isNum(comp) ? n(comp, 2) : '—'),
+        h('td', { class: 'num' }, isNum(bse) ? n(bse, 2) : '—'),
+        h('td', { class: 'num ' + (isNum(spread) ? valClass(spread) : '') }, isNum(spread) ? signed(spread, 2) : '—'),
+        h('td', { class: 'num' }, isNum(goldByCycle[s.cycle_id]) ? price(goldByCycle[s.cycle_id], 2) : '—'),
+        h('td', null, outcomeCell(oc(15))),
+        h('td', null, outcomeCell(oc(30))),
+        h('td', null, outcomeCell(oc(60)))
+      );
+    });
+    setChildren(body, trs);
+  }
+
+  function renderArchiveFactors() {
+    const host = $('#archiveFactors');
+    const note = $('#archiveFactorsNote');
+    const sel = $('#archiveObservationSelect');
+    const day = state.archiveDay;
+    if (!host) return;
+    if (!day || !day.usable) { setChildren(host); if (note) note.textContent = ''; return; }
+    const modelId = state.archiveModel;
+    const snaps = (day.snapshots || []).filter((s) => s.config_id === modelId).sort((a, b) => (parseMs(b.as_of) || 0) - (parseMs(a.as_of) || 0));
+    if (sel) {
+      const opts = snaps.map((s) => h('option', {
+        value: s.config_id + '|' + s.cycle_id,
+        selected: Number(s.cycle_id) === Number(state.archiveCycle),
+      }, fmtUtcTime(s.as_of) + ' UTC · ' + (s.evaluated ? 'SCORED' : 'SUPPRESSED') + ' · cycle #' + s.cycle_id));
+      setChildren(sel, opts);
+      const key = modelId + '|' + state.archiveCycle;
+      if (snaps.some((s) => (s.config_id + '|' + s.cycle_id) === key)) sel.value = key;
+    }
+    const snap = (day.snapshots || []).find((s) => s.config_id === modelId && Number(s.cycle_id) === Number(state.archiveCycle));
+    if (!snap) {
+      if (note) note.textContent = '';
+      setChildren(host, h('p', { class: 'empty-inline' }, 'Select an archived observation to inspect its factor contributions.'));
+      return;
+    }
+    if (note) note.textContent = 'Original archived model version ' + snap.model_version + ' · config ' + String(snap.config_sha256 || '').slice(0, 12) + '…';
+    const head = h('div', { class: 'kv-grid' },
+      kv('Observation', fmtUtcTime(snap.as_of) + ' UTC · cycle #' + snap.cycle_id),
+      kv('Model', (snap.display_name || snap.model_id) + ' v' + snap.model_version),
+      kv('Config ID', snap.config_id),
+      kv('Config SHA-256', String(snap.config_sha256 || '').slice(0, 24) + '…', true),
+      kv('Raw GSI', snap.evaluated ? n(snap.raw_gsi, 2) : '—'),
+      kv('Smoothed GSI', snap.evaluated ? n(snap.smoothed_gsi, 2) : '—'),
+      kv('Status', snap.evaluated ? 'SCORED' : 'SUPPRESSED'),
+      kv('Provenance', snap.calculation_provenance || 'ORIGINAL_STORED')
+    );
+    const factors = state.archiveFactors && state.archiveFactors.key === (modelId + '|' + state.archiveCycle) ? state.archiveFactors : null;
+    if (!factors) {
+      setChildren(host, head, h('p', { class: 'empty-inline' }, 'Loading archived factor observations…'));
+      return;
+    }
+    if (factors.error) {
+      setChildren(host, head, h('p', { class: 'empty-inline' }, 'Could not load archived factor observations: ' + factors.error));
+      return;
+    }
+    if (!factors.factors.length) {
+      setChildren(host, head, h('p', { class: 'empty-inline' }, 'No archived factor records for this observation.'));
+      return;
+    }
+    const factorNodes = factors.factors.map((f, i) => {
+      const subs = (f.subfeatures || []).map((sub) => h('tr', null,
+        h('td', null, sub.label || sub.id),
+        h('td', null, Math.round(Number(sub.internal_weight) * 100) + '%'),
+        h('td', null, sub.status === 'OK' ? pct(sub.raw_return, 3, true) : '—'),
+        h('td', null, isNum(sub.median) ? pct(sub.median, 3, true) : '—'),
+        h('td', null, isNum(sub.mad) ? pct(sub.mad, 3, true) : '—'),
+        h('td', null, isNum(sub.scale_floor) ? pct(sub.scale_floor, 3, false) : '—'),
+        h('td', null, `${sub.baseline_n}/${sub.baseline_required}`),
+        h('td', null, sub.status === 'OK' ? signed(sub.z, 2) : '—'),
+        h('td', null, sub.status === 'OK' ? signed(sub.f, 3) : '—'),
+        h('td', { class: 'muted' }, sub.status === 'OK' ? '' : ((sub.reason && sub.reason.code) || 'missing'))
+      ));
+      return h('div', { class: 'drawer-factor' },
+        h('div', { class: 'df-head' },
+          h('span', { class: 'df-name' }, h('span', { class: 'factor-dot', style: { background: factorColor(f.factor_id, i) } }), f.label || f.factor_id),
+          h('div', { class: 'factor-badges' }, badge(f.status === 'OK' ? 'OK' : 'MISSING'), h('span', { class: 'pill-inline' }, Math.round(Number(f.weight) * 100) + '% weight'), h('span', { class: 'pill-inline info' }, 'direction ' + (Number(f.direction) > 0 ? '+1' : '−1')))
+        ),
+        h('p', { class: 'df-meta' },
+          'F ', h('b', null, isNum(f.F) ? signed(f.F, 3) : '—'),
+          ' · contribution ', h('b', { class: isNum(f.weighted_contribution_points) ? valClass(f.weighted_contribution_points) : '' }, isNum(f.weighted_contribution_points) ? pts(f.weighted_contribution_points, 2) : '—'),
+          ' · factor reading ', h('b', null, isNum(f.factor_reading) ? n(f.factor_reading, 2) : '—')
+        ),
+        (f.missing_reasons || []).length ? h('div', { class: 'archive-reasons' }, (f.missing_reasons || []).map((r) => h('span', { class: 'archive-reason-chip' }, r.code))) : null,
+        h('div', { class: 'mini-table-wrap' },
+          h('table', { class: 'mini-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, 'Subfeature'), h('th', null, 'Weight'), h('th', null, 'Raw return'), h('th', null, 'Median'), h('th', null, 'MAD'), h('th', null, 'Floor'), h('th', null, 'Baseline'), h('th', null, 'Z'), h('th', null, 'Signal F'), h('th', null, 'Note')
+            )),
+            h('tbody', null, subs)
+          )
+        )
+      );
+    });
+    setChildren(host, head, factorNodes);
+  }
+
+  function renderArchiveGaps() {
+    const host = $('#archiveGaps');
+    const note = $('#archiveGapsNote');
+    const day = state.archiveDay;
+    if (!host) return;
+    if (!day || !day.usable) { setChildren(host); if (note) note.textContent = ''; return; }
+    const suppressed = day.suppressed || [];
+    const gaps = day.gaps || [];
+    const codeCounts = {};
+    for (const s of suppressed) {
+      const codes = (s.reason_codes && s.reason_codes.length) ? s.reason_codes : ['unspecified'];
+      for (const c of codes) codeCounts[c] = (codeCounts[c] || 0) + 1;
+    }
+    const codes = Object.keys(codeCounts).sort((a, b) => codeCounts[b] - codeCounts[a]);
+    if (note) note.textContent = `${suppressed.length} suppressed snapshot(s) · ${gaps.length} gap(s) > 120s`;
+    const codeNodes = codes.length
+      ? h('div', { class: 'archive-reasons', style: { marginTop: '0', marginBottom: '8px' } }, codes.map((c) => h('span', { class: 'archive-reason-chip' }, c + ' × ' + codeCounts[c])))
+      : h('p', { class: 'empty-inline' }, 'No suppressed snapshots on this archived day.');
+    const supRows = suppressed.slice(0, 15).map((s) => h('div', { class: 'archive-mini-row' },
+      h('span', null, fmtUtcTime(s.as_of) + ' UTC · ' + (s.config_id || '') + ' · cycle #' + s.cycle_id),
+      h('span', { class: 'archive-reasons', style: { marginTop: '0' } }, ((s.reason_codes || []).length ? s.reason_codes : ['unspecified']).map((c) => h('span', { class: 'archive-reason-chip' }, c)))
+    ));
+    const gapRows = gaps.slice(0, 30).map((g) => h('div', { class: 'archive-mini-row' },
+      h('span', null, 'Gap ' + fmtUtcTime(g.from) + ' → ' + fmtUtcTime(g.to) + ' UTC'),
+      h('b', null, fmtDuration(g.seconds))
+    ));
+    setChildren(host,
+      h('div', { class: 'archive-side-label' }, 'Suppressed readings by reason code'),
+      codeNodes,
+      suppressed.length ? h('div', { class: 'archive-mini-list' }, supRows) : null,
+      suppressed.length > 15 ? h('p', { class: 'chart-foot' }, 'Showing first 15 suppressed snapshots of ' + suppressed.length + '.') : null,
+      h('div', { class: 'archive-side-label', style: { marginTop: '10px' } }, 'Data gaps between archived observations'),
+      gaps.length ? h('div', { class: 'archive-mini-list' }, gapRows) : h('p', { class: 'empty-inline' }, 'No observation gaps longer than 120 seconds.'),
+      gaps.length > 30 ? h('p', { class: 'chart-foot' }, 'Showing first 30 gaps of ' + gaps.length + '.') : null
+    );
+  }
+
+  function renderArchiveHealth() {
+    const host = $('#archiveHealth');
+    const note = $('#archiveHealthNote');
+    const day = state.archiveDay;
+    if (!host) return;
+    if (!day || !day.usable) { setChildren(host); if (note) note.textContent = ''; return; }
+    const summary = day.source_health_summary || {};
+    const keys = Object.keys(summary);
+    if (note) note.textContent = `${int(day.raw_market_data_count || 0)} archived raw quote(s) · ${int(day.source_health_count || 0)} health check(s)`;
+    if (!keys.length) {
+      setChildren(host, h('p', { class: 'empty-inline' }, 'No source health summary in the archive manifest.'));
+      return;
+    }
+    const rows = keys.map((k) => {
+      const s = summary[k];
+      return h('tr', null,
+        h('td', null, (s.instrument || k) + ' ', h('small', { class: 'muted' }, k)),
+        h('td', null, int(s.observations)),
+        h('td', null, int(s.ok)),
+        h('td', null, int(s.failed)),
+        h('td', null, int(s.stale)),
+        h('td', null, int(s.invalid)),
+        h('td', null, s.last_success_utc ? fmtUtcTime(s.last_success_utc) + ' UTC' : '—')
+      );
+    });
+    setChildren(host, h('div', { class: 'mini-table-wrap' },
+      h('table', { class: 'mini-table' },
+        h('thead', null, h('tr', null,
+          h('th', null, 'Endpoint'), h('th', null, 'Obs'), h('th', null, 'OK'), h('th', null, 'Failed'), h('th', null, 'Stale'), h('th', null, 'Invalid'), h('th', null, 'Last success')
+        )),
+        h('tbody', null, rows)
+      )
+    ));
+  }
+
+  function populateArchiveCompareDates() {
+    const list = (state.archiveDates && state.archiveDates.dates) || [];
+    for (const [id, key] of [['#archiveCompareA', 'archiveCompareDateA'], ['#archiveCompareB', 'archiveCompareDateB']]) {
+      const sel = $(id);
+      if (!sel) continue;
+      setChildren(sel, list.map((d) => h('option', { value: d.archive_date }, d.archive_date + ' · ' + d.lifecycle_status)));
+      if (state[key] && list.some((d) => d.archive_date === state[key])) sel.value = state[key];
+      else if (list[0]) { state[key] = list[0].archive_date; sel.value = list[0].archive_date; }
+    }
+    for (const id of ['#archiveCompareSessionA', '#archiveCompareSessionB']) {
+      const sel = $(id);
+      if (!sel) continue;
+      if (!sel.options.length) {
+        setChildren(sel, ARCHIVE_SESSION_OPTIONS.map(([v, label]) => h('option', { value: v }, label)));
+        sel.value = 'all';
+      }
+    }
+    populateArchiveCompareModels('A');
+    populateArchiveCompareModels('B');
+  }
+
+  function populateArchiveCompareModels(side) {
+    const sel = $(side === 'A' ? '#archiveCompareModelA' : '#archiveCompareModelB');
+    if (!sel) return;
+    const date = side === 'A' ? state.archiveCompareDateA : state.archiveCompareDateB;
+    const entry = archiveEntryFor(date);
+    const hashes = (entry && entry.model_config_hashes) || {};
+    const options = [];
+    for (const cfgId of Object.keys(hashes).sort()) {
+      const shas = hashes[cfgId] && hashes[cfgId].length ? hashes[cfgId] : [''];
+      for (const sha of shas) {
+        options.push({ value: cfgId + '|' + sha, label: cfgId + ' · ' + (sha ? sha.slice(0, 12) + '…' : 'no hash') });
+      }
+    }
+    if (!options.length) {
+      setChildren(sel, h('option', { value: '' }, 'No archived models'));
+      return;
+    }
+    const prev = sel.value;
+    setChildren(sel, options.map((o) => h('option', { value: o.value }, o.label)));
+    const prefer = side === 'A' ? 'gsi-free-composite' : 'gsi-momentum-baseline';
+    if (prev && options.some((o) => o.value === prev)) sel.value = prev;
+    else {
+      const pick = options.find((o) => o.value.indexOf(prefer) === 0) || options[0];
+      sel.value = pick.value;
+    }
+  }
+
+  function renderArchiveCompare() {
+    const host = $('#archiveCompareResult');
+    if (!host) return;
+    if (state.archiveCompareLoading) {
+      setChildren(host, h('p', { class: 'empty-inline' }, 'Comparing archived selections…'));
+      return;
+    }
+    if (state.archiveCompareError) {
+      setChildren(host, h('div', { class: 'archive-compare-error' }, state.archiveCompareError));
+      return;
+    }
+    const cmp = state.archiveCompare;
+    if (!cmp) {
+      setChildren(host, h('p', { class: 'empty-inline' }, 'Choose two archived selections (days, sessions, models or configuration versions) and click Compare matched observations.'));
+      return;
+    }
+    function sideCard(label, side) {
+      const m = side.metrics || {};
+      const hz = m.horizons || {};
+      const rows = Object.keys(hz).map((hk) => {
+        const s = hz[hk];
+        return h('tr', null,
+          h('td', null, hk + ' min'),
+          h('td', null, int(s.scored_n)),
+          h('td', null, int(s.resolved_n)),
+          h('td', null, int(s.pending_n)),
+          h('td', null, int(s.unresolved_n)),
+          h('td', null, isNum(s.directional_agreement) ? pct(s.directional_agreement, 1, false) : '—'),
+          h('td', null, isNum(s.mean_forward_return) ? pct(s.mean_forward_return, 3, true) : '—')
+        );
+      });
+      return h('div', { class: 'archive-compare-side-card' },
+        h('h4', null, label + ' · ' + side.date + ' · ' + (side.model_id || '') + ' v' + (side.model_version || '?')),
+        h('div', { class: 'archive-cfg' }, 'config ' + (side.config_id || '—') + ' · SHA-256 ' + (side.config_sha256 || '—')),
+        h('div', { class: 'policy-strip' },
+          h('span', { class: 'policy-chip' }, 'Session ', h('b', null, Array.isArray(side.session) ? side.session.join(', ') : String(side.session))),
+          h('span', { class: 'policy-chip' }, 'Observations ', h('b', null, int(m.observation_count))),
+          h('span', { class: 'policy-chip' }, 'Scored ', h('b', null, int(m.scored_n))),
+          h('span', { class: 'policy-chip' }, 'Suppressed ', h('b', null, int(m.suppressed_n))),
+          h('span', { class: 'policy-chip' }, 'Mean smoothed GSI ', h('b', null, isNum(m.mean_smoothed_gsi) ? n(m.mean_smoothed_gsi, 2) : '—'))
+        ),
+        h('div', { class: 'mini-table-wrap' },
+          h('table', { class: 'mini-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, 'Horizon'), h('th', null, 'Scored'), h('th', null, 'Resolved'), h('th', null, 'Pending'), h('th', null, 'Unresolved'), h('th', null, 'Dir. agreement'), h('th', null, 'Mean fwd return')
+            )),
+            h('tbody', null, rows)
+          )
+        )
+      );
+    }
+    const matched = cmp.matched || {};
+    const mhz = matched.horizons || {};
+    const mRows = Object.keys(mhz).map((hk) => {
+      const s = mhz[hk];
+      return h('tr', null,
+        h('td', null, hk + ' min'),
+        h('td', null, int(s.matched_scored_n)),
+        h('td', null, int(s.both_classified_n)),
+        h('td', null, int(s.both_resolved_n)),
+        h('td', null, isNum(s.directional_agreement_a) ? pct(s.directional_agreement_a, 1, false) : '—'),
+        h('td', null, isNum(s.directional_agreement_b) ? pct(s.directional_agreement_b, 1, false) : '—'),
+        h('td', null, isNum(s.mean_forward_return_a) ? pct(s.mean_forward_return_a, 3, true) : '—'),
+        h('td', null, isNum(s.mean_forward_return_b) ? pct(s.mean_forward_return_b, 3, true) : '—')
+      );
+    });
+    setChildren(host,
+      h('div', { class: 'policy-strip' },
+        h('span', { class: 'policy-chip' }, cmp.same_day ? 'Same calendar day' : 'Different calendar days'),
+        h('span', { class: 'policy-chip' }, 'Matching key ', h('b', null, cmp.matching_key === 'as_of' ? 'exact UTC timestamp' : 'exact UTC time-of-day')),
+        h('span', { class: 'policy-chip' }, 'Comparable observations ', h('b', null, int(matched.matched_observations))),
+        h('span', { class: 'policy-chip' }, 'Comparable scored observations ', h('b', null, int(matched.matched_scored_observations))),
+        h('span', { class: 'policy-chip' }, 'Only A / only B ', h('b', null, int(matched.only_a) + ' / ' + int(matched.only_b)))
+      ),
+      h('div', { class: 'archive-compare-grid' },
+        sideCard('Selection A', cmp.side_a || {}),
+        sideCard('Selection B', cmp.side_b || {})
+      ),
+      h('div', { class: 'archive-compare-matched' },
+        h('h4', null, 'Matched observations only · ' + int(matched.matched_observations) + ' matched, ' + int(matched.matched_scored_observations) + ' scored on both sides'),
+        h('div', { class: 'policy-strip' },
+          h('span', { class: 'policy-chip' }, 'Mean smoothed GSI A ', h('b', null, isNum(matched.mean_smoothed_gsi_a) ? n(matched.mean_smoothed_gsi_a, 2) : '—')),
+          h('span', { class: 'policy-chip' }, 'Mean smoothed GSI B ', h('b', null, isNum(matched.mean_smoothed_gsi_b) ? n(matched.mean_smoothed_gsi_b, 2) : '—')),
+          h('span', { class: 'policy-chip' }, 'Mean spread B − A ', h('b', null, isNum(matched.mean_spread_b_minus_a) ? signed(matched.mean_spread_b_minus_a, 2) : '—')),
+          h('span', { class: 'policy-chip' }, 'Directional overlap ', h('b', null, isNum(matched.directional_overlap_rate) ? pct(matched.directional_overlap_rate, 1, false) + ' (n=' + int(matched.directional_overlap_n) + ')' : '—'))
+        ),
+        h('div', { class: 'mini-table-wrap' },
+          h('table', { class: 'mini-table' },
+            h('thead', null, h('tr', null,
+              h('th', null, 'Horizon'), h('th', null, 'Matched scored'), h('th', null, 'Both classified'), h('th', null, 'Both resolved'), h('th', null, 'Agreement A'), h('th', null, 'Agreement B'), h('th', null, 'Mean fwd A'), h('th', null, 'Mean fwd B')
+            )),
+            h('tbody', null, mRows)
+          )
+        )
+      ),
+      h('ul', { class: 'archive-notes' }, (cmp.notes || []).map((t) => h('li', null, t)))
+    );
+  }
+
+  async function runArchiveCompare() {
+    const seq = ++state.archiveCompareSeq;
+    const dateA = $('#archiveCompareA') ? $('#archiveCompareA').value : '';
+    const dateB = $('#archiveCompareB') ? $('#archiveCompareB').value : '';
+    const modelA = $('#archiveCompareModelA') ? $('#archiveCompareModelA').value : '';
+    const modelB = $('#archiveCompareModelB') ? $('#archiveCompareModelB').value : '';
+    if (!dateA || !dateB || !modelA || !modelB) {
+      state.archiveCompare = null;
+      state.archiveCompareError = 'Choose a day and a model for both selections.';
+      renderArchiveCompare();
+      return;
+    }
+    const [cfgA, shaA] = modelA.split('|');
+    const [cfgB, shaB] = modelB.split('|');
+    const p = new URLSearchParams();
+    p.set('a', dateA); p.set('b', dateB);
+    p.set('model_a', cfgA); if (shaA) p.set('config_sha_a', shaA);
+    p.set('model_b', cfgB); if (shaB) p.set('config_sha_b', shaB);
+    const sessA = $('#archiveCompareSessionA') ? $('#archiveCompareSessionA').value : 'all';
+    const sessB = $('#archiveCompareSessionB') ? $('#archiveCompareSessionB').value : 'all';
+    if (sessA && sessA !== 'all') p.set('session_a', sessA);
+    if (sessB && sessB !== 'all') p.set('session_b', sessB);
+    state.archiveCompareLoading = true;
+    state.archiveCompareError = null;
+    renderArchiveCompare();
+    try {
+      const res = await getJSON('/api/archive/compare?' + p.toString());
+      if (seq !== state.archiveCompareSeq) return;
+      state.archiveCompare = res;
+      state.archiveCompareError = null;
+    } catch (err) {
+      if (seq !== state.archiveCompareSeq) return;
+      state.archiveCompare = null;
+      state.archiveCompareError = 'Comparison failed: ' + archiveErrorText(err);
+    } finally {
+      if (seq === state.archiveCompareSeq) {
+        state.archiveCompareLoading = false;
+        renderArchiveCompare();
+      }
+    }
+  }
+
+  function renderArchive() {
+    const meta = $('#archiveMeta');
+    const empty = $('#archiveEmpty');
+    const body = $('#archiveBody');
+    const integrity = $('#archiveIntegrity');
+    const day = state.archiveDay;
+    renderArchiveMeta();
+    renderArchiveSummary();
+    archiveExportLinks(day);
+    const modelSel = $('#archiveModelSelect');
+    if (modelSel) {
+      const models = (day && day.usable && day.models) || [];
+      setChildren(modelSel, models.map((m) => h('option', { value: m.config_id }, (m.display_name || m.config_id) + ' v' + m.model_version)));
+      if (state.archiveModel) modelSel.value = state.archiveModel;
+    }
+    // Integrity warning (corrupted archive content is never rendered).
+    if (integrity) {
+      const corrupt = !!(day && day.integrity && !day.integrity.ok && day.available);
+      if (corrupt) {
+        const errs = day.integrity.errors || [];
+        setChildren(integrity,
+          h('b', null, 'Archive integrity warning — corrupted data is not used. '),
+          h('span', null, day.warning || 'Verification failed.'),
+          errs.length ? h('div', null, errs.slice(0, 5).map((e) => h('div', null, h('code', null, e)))) : null
+        );
+        integrity.classList.remove('hidden');
+      } else {
+        integrity.classList.add('hidden');
+        clear(integrity);
+      }
+    }
+    if (state.archiveDatesError) {
+      if (body) body.classList.add('hidden');
+      if (empty) { empty.classList.remove('hidden'); empty.textContent = 'Could not load archived dates: ' + state.archiveDatesError + '. Use Refresh to retry.'; }
+      return;
+    }
+    if (state.archiveDayError) {
+      if (body) body.classList.add('hidden');
+      if (empty) { empty.classList.remove('hidden'); empty.textContent = state.archiveDayError; }
+      return;
+    }
+    if (!day) {
+      if (body) body.classList.add('hidden');
+      if (empty) {
+        empty.classList.remove('hidden');
+        empty.textContent = state.archiveLoading ? 'Loading archived day…' : 'No archived day selected. Choose an archived UTC date above.';
+      }
+      return;
+    }
+    if (!day.usable) {
+      if (body) body.classList.add('hidden');
+      if (empty) {
+        empty.classList.remove('hidden');
+        empty.textContent = 'This archived day failed integrity verification. No corrupted values are shown. Regenerate it from the SQLite store to repair it.';
+      }
+      return;
+    }
+    if (empty) { empty.classList.add('hidden'); empty.textContent = ''; }
+    if (body) body.classList.remove('hidden');
+    renderArchiveChartLegend(day);
+    drawArchiveChart();
+    renderArchiveReadings();
+    renderArchiveFactors();
+    renderArchiveGaps();
+    renderArchiveHealth();
+    renderArchiveCompare();
+  }
+
+  // ===================================================================
   // Exploratory evidence + offline ablation
   // ===================================================================
   function retSpan(v, digits) {
@@ -3267,6 +4090,7 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
       state.lastRefreshAt = Date.now();
       if (state.dashboard) renderAll();
       await loadHistory();
+      if (manual) await loadArchiveDates();
     } finally {
       state.loading = false;
       setRefreshSpin(false);
@@ -3494,6 +4318,18 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
       } else if (action === 'refresh-context') {
         e.preventDefault();
         refreshContext();
+      } else if (action === 'archive-today') {
+        e.preventDefault();
+        if (state.archiveDates) selectArchiveDate(state.archiveDates.today_utc);
+      } else if (action === 'archive-yesterday') {
+        e.preventDefault();
+        if (state.archiveDates) selectArchiveDate(state.archiveDates.yesterday_utc);
+      } else if (action === 'archive-inspect') {
+        e.preventDefault();
+        loadArchiveFactors(el.dataset.configId, el.dataset.cycleId);
+      } else if (action === 'archive-compare') {
+        e.preventDefault();
+        runArchiveCompare();
       }
     });
 
@@ -3558,6 +4394,32 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
       if (el) el.addEventListener('change', onFilter);
     }
 
+    // Historical archive controls (read-only API reads only)
+    const archDate = $('#archiveDateSelect');
+    if (archDate) archDate.addEventListener('change', () => selectArchiveDate(archDate.value));
+    const archModel = $('#archiveModelSelect');
+    if (archModel) archModel.addEventListener('change', () => {
+      state.archiveModel = archModel.value;
+      const day = state.archiveDay;
+      const snaps = ((day && day.snapshots) || []).filter((s) => s.config_id === state.archiveModel);
+      const chosen = snaps.slice().reverse().find((s) => s.evaluated) || snaps[snaps.length - 1] || null;
+      state.archiveCycle = chosen ? chosen.cycle_id : null;
+      state.archiveFactors = null;
+      state.archiveFactorsKey = null;
+      renderArchiveReadings();
+      renderArchiveFactors();
+      if (state.archiveCycle != null) loadArchiveFactors(state.archiveModel, state.archiveCycle);
+    });
+    const archObs = $('#archiveObservationSelect');
+    if (archObs) archObs.addEventListener('change', () => {
+      const parts = String(archObs.value || '').split('|');
+      if (parts.length === 2 && parts[0] && parts[1]) loadArchiveFactors(parts[0], parts[1]);
+    });
+    const cmpA = $('#archiveCompareA');
+    if (cmpA) cmpA.addEventListener('change', () => { state.archiveCompareDateA = cmpA.value; populateArchiveCompareModels('A'); });
+    const cmpB = $('#archiveCompareB');
+    if (cmpB) cmpB.addEventListener('change', () => { state.archiveCompareDateB = cmpB.value; populateArchiveCompareModels('B'); });
+
     // Chart pointer
     const wrap = $('#chartWrap');
     if (wrap) {
@@ -3577,6 +4439,7 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
         resizeRaf = null;
         redrawGauge();
         drawChart();
+        drawArchiveChart();
         if (state.chart.hoverT != null) setChartHover(state.chart.hoverT, state.chart.pointerY);
       });
     };
@@ -3614,6 +4477,7 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
     const clock = $('#utcClock');
     if (clock) clock.textContent = fmtUtcTime(Date.now());
     refreshAll(false);
+    loadArchiveDates();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

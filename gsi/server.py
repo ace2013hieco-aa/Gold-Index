@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import APP_NAME, __version__, db
+from . import APP_NAME, __version__, archive, db
 from .config import load_configs, public_config
 from .context import SOURCE_REGISTER, get_context
 from .dashboard import LIMITATIONS, build_dashboard, build_history_rows, get_snapshot_detail
@@ -197,6 +197,14 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 self._handle_config()
             elif path == "/api/meta":
                 self._handle_meta()
+            elif path == "/api/archive/dates":
+                self._handle_archive_dates()
+            elif path == "/api/archive/day":
+                self._handle_archive_day(query)
+            elif path == "/api/archive/compare":
+                self._handle_archive_compare(query)
+            elif path == "/api/archive/export":
+                self._handle_archive_export(query)
             elif path == "/favicon.ico":
                 self._send(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
             elif path.startswith("/api/"):
@@ -490,6 +498,113 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 "synthetic_usd_disclosure": "Synthetic USD basket — not official ICE DXY.",
                 "methodology_document": "specifications/GSI-browser-prototype-methodology.md",
             },
+        )
+
+    # ---- permanent daily archive (read-only file access) ----------------
+    def _handle_archive_dates(self) -> None:
+        self._send_json(
+            HTTPStatus.OK,
+            archive.list_archives(self.ctx.root, self.ctx.mode),
+        )
+
+    def _handle_archive_day(self, query: dict[str, list[str]]) -> None:
+        date_value = (query.get("date") or [""])[0]
+        try:
+            archive.validate_date(date_value)
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        include_raw = any(
+            v.strip().lower() in ("1", "true", "yes", "on")
+            for v in (query.get("include_raw") or ["0"])
+        )
+        include_factors = any(
+            v.strip().lower() in ("1", "true", "yes", "on")
+            for v in (query.get("include_factors") or ["0"])
+        )
+        config_id = (query.get("config_id") or [None])[0] or None
+        cycle_raw = (query.get("cycle_id") or [None])[0]
+        cycle_id = None
+        if cycle_raw not in (None, ""):
+            try:
+                cycle_id = int(cycle_raw)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "cycle_id must be an integer")
+                return
+        payload = archive.read_day(
+            self.ctx.root,
+            self.ctx.mode,
+            date_value,
+            include_raw=include_raw,
+            include_factors=include_factors,
+            config_id=config_id,
+            cycle_id=cycle_id,
+        )
+        if not payload.get("available"):
+            self._send_error_json(
+                HTTPStatus.NOT_FOUND,
+                f"archive not found for {date_value}",
+                archive_date=date_value,
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload)
+
+    def _handle_archive_compare(self, query: dict[str, list[str]]) -> None:
+        date_a = (query.get("a") or [""])[0]
+        date_b = (query.get("b") or [None])[0] or None
+        try:
+            archive.validate_date(date_a)
+            if date_b:
+                archive.validate_date(date_b)
+            payload = archive.compare_archives(
+                self.ctx.root,
+                self.ctx.mode,
+                date_a,
+                date_b,
+                session_a=(query.get("session_a") or [None])[0] or None,
+                session_b=(query.get("session_b") or [None])[0] or None,
+                model_a=(query.get("model_a") or [None])[0] or None,
+                model_b=(query.get("model_b") or [None])[0] or None,
+                config_sha_a=(query.get("config_sha_a") or [None])[0] or None,
+                config_sha_b=(query.get("config_sha_b") or [None])[0] or None,
+                version_a=(query.get("version_a") or [None])[0] or None,
+                version_b=(query.get("version_b") or [None])[0] or None,
+            )
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        except FileNotFoundError as exc:
+            self._send_error_json(HTTPStatus.NOT_FOUND, str(exc))
+            return
+        except archive.ArchiveIntegrityError as exc:
+            self._send_error_json(HTTPStatus.CONFLICT, str(exc), integrity=exc.details)
+            return
+        self._send_json(HTTPStatus.OK, payload)
+
+    def _handle_archive_export(self, query: dict[str, list[str]]) -> None:
+        date_value = (query.get("date") or [""])[0]
+        fmt = (query.get("format") or ["json"])[0].lower()
+        try:
+            archive.validate_date(date_value)
+            if fmt not in ("json", "csv", "zip"):
+                raise ValueError("format must be json, csv or zip")
+            body, filename, content_type = archive.export_day(
+                self.ctx.root, self.ctx.mode, date_value, fmt
+            )
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        except FileNotFoundError as exc:
+            self._send_error_json(HTTPStatus.NOT_FOUND, str(exc))
+            return
+        except archive.ArchiveIntegrityError as exc:
+            self._send_error_json(HTTPStatus.CONFLICT, str(exc), integrity=exc.details)
+            return
+        self._send(
+            HTTPStatus.OK,
+            body,
+            content_type,
+            extra_headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     def _handle_meta(self) -> None:

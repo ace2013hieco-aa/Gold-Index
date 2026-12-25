@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import db
+from . import archive, db
 from .providers import ENDPOINTS
 from .timeutil import format_utc, now_utc, parse_utc
 
@@ -192,6 +192,15 @@ def create_simulated_database(
         ).hexdigest()
         db.set_meta(conn, "simulation_timestamps_sha256", fingerprint)
         conn.commit()
+        archive_summary = archive.sync_archives(
+            root,
+            conn,
+            configs,
+            db.MODE_SIMULATED,
+            now=max(actual_now, end_dt),
+            resolve=False,
+            check_finalized=True,
+        )
     finally:
         conn.close()
     return {
@@ -204,5 +213,6 @@ def create_simulated_database(
         "end_utc": format_utc(end_dt),
         "start_utc": cycles[0]["cycle_received_at"] if cycles else None,
         "rebuild": summary,
+        "archive": archive_summary,
         "warning": "SIMULATED DATA — synthetic fixture for software demonstration only; not real market observations.",
     }
