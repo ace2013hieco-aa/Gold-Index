@@ -1,0 +1,9 @@
+mode,transition_utc,transition_ny,from_session,to_session,delay_s,first_score_utc,last_cycle_before_s
+continuous,2025-07-14T23:00:00Z,2025-07-14 19:00:00 EDT,off_hours,asia,90.0,2025-07-14T23:01:30Z,60.0
+continuous,2025-08-14T23:00:00Z,2025-08-14 19:00:00 EDT,off_hours,asia,90.0,2025-08-14T23:01:30Z,30.0
+continuous,2025-08-20T16:00:00Z,2025-08-20 12:00:00 EDT,overlap,new_york,1710.0,2025-08-20T16:28:30Z,30.0
+continuous,2025-08-21T23:00:00Z,2025-08-21 19:00:00 EDT,off_hours,asia,90.0,2025-08-21T23:01:30Z,30.0
+continuous,2025-12-08T00:00:00Z,2025-12-07 19:00:00 EST,off_hours,asia,1260.0,2025-12-08T00:21:00Z,30.0
+continuous,2026-03-02T00:00:00Z,2026-03-01 19:00:00 EST,off_hours,asia,210.0,2026-03-02T00:03:30Z,30.0
+continuous,2026-03-06T00:00:00Z,2026-03-05 19:00:00 EST,off_hours,asia,180.0,2026-03-06T00:03:00Z,30.0
+continuous,2026-04-01T23:00:00Z,2026-04-01 19:00:00 EDT,off_hours,asia,120.0,2026-04-01T23:02:00Z,30.0

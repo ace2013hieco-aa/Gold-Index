@@ -1,0 +1,11 @@
+mode,code,reason,cycles,share_of_all_cycles_pct,share_of_suppressed_pct
+same_session,1,anchor_unavailable,70,0.012,0.279
+same_session,2,anchor_too_old,24441,4.195,97.437
+same_session,3,gap_exceeded,330,0.057,1.316
+same_session,4,sanity_threshold_exceeded,27,0.005,0.108
+same_session,5,insufficient_baseline,216,0.037,0.861
+continuous,1,anchor_unavailable,70,0.012,0.28
+continuous,2,anchor_too_old,24487,4.203,97.972
+continuous,3,gap_exceeded,330,0.057,1.32
+continuous,4,sanity_threshold_exceeded,27,0.005,0.108
+continuous,5,insufficient_baseline,80,0.014,0.32

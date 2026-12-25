@@ -1,0 +1,49 @@
+{
+  "raw_path": "C:\\XAUUSD_Tick25_All.csv",
+  "columns": [
+    "OpenTimeUtc",
+    "Open",
+    "High",
+    "Low",
+    "Close",
+    "TickVolume",
+    "Spread"
+  ],
+  "rows": 1829776,
+  "bad_rows": 0,
+  "ohlc_violations": 0,
+  "nonpositive": 0,
+  "nonmonotonic": 0,
+  "duplicate_timestamps": 0,
+  "unique_volume_values": {
+    "25": 1829776
+  },
+  "unique_spread_values": {
+    "0.0": 1829776
+  },
+  "first_utc": "2025-06-15T23:59:43.576000+00:00",
+  "last_utc": "2026-04-15T02:53:15.107000+00:00",
+  "first_close": 3444.03,
+  "last_close": 4823.97,
+  "price_min": 3246.35,
+  "price_max": 5597.91,
+  "grid_start_epoch": 1750031970,
+  "grid_end_epoch": 1776221580,
+  "grid_slots": 872988,
+  "filled_slots": 582564,
+  "raw_gaps_over_120s": 224,
+  "gap_categories": {
+    "0.5-2h": 164,
+    "2-24h": 5,
+    ">24h": 45,
+    "121-300s": 5,
+    "301-1800s": 5
+  },
+  "max_abs_step_dt_le_120s": {
+    "pct": -2.05376,
+    "ts_utc": "2026-01-30T21:54:58.517000+00:00",
+    "prev_close": 4883.24,
+    "next_close": 4782.95,
+    "dt": 7.562000036239624
+  }
+}

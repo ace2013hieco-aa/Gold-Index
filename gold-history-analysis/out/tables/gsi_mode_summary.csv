@@ -1,0 +1,3 @@
+mode,cycles,evaluated,suppressed,evaluated_pct,first_cycle_utc,last_cycle_utc,first_evaluated_utc,last_evaluated_utc
+same_session,582564,557480,25084,95.694,2025-06-15T23:59:30Z,2026-04-15T02:53:00Z,2025-06-16T01:14:30Z,2026-04-15T02:53:00Z
+continuous,582564,557570,24994,95.71,2025-06-15T23:59:30Z,2026-04-15T02:53:00Z,2025-06-16T01:14:30Z,2026-04-15T02:53:00Z

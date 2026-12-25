@@ -1,0 +1,45 @@
+{
+  "modes": {
+    "same_session": {
+      "cycles": 582564,
+      "evaluated": 557480,
+      "suppressed": 25084,
+      "evaluated_pct": 95.694,
+      "suppressed_quote_hours": 209.0,
+      "no_score_gaps_gt_5min": 221,
+      "calendar_span_hours_in_gaps_gt_5min_incl_market_closures": 2605.8,
+      "median_noscore_gap_min": 122.5,
+      "max_noscore_gap_min": 4442.5,
+      "suppression_reasons": {
+        "1": 70,
+        "5": 216,
+        "2": 24441,
+        "3": 330,
+        "4": 27
+      }
+    },
+    "continuous": {
+      "cycles": 582564,
+      "evaluated": 557570,
+      "suppressed": 24994,
+      "evaluated_pct": 95.71,
+      "suppressed_quote_hours": 208.3,
+      "no_score_gaps_gt_5min": 218,
+      "calendar_span_hours_in_gaps_gt_5min_incl_market_closures": 2605.1,
+      "median_noscore_gap_min": 122.5,
+      "max_noscore_gap_min": 4442.5,
+      "suppression_reasons": {
+        "1": 70,
+        "5": 80,
+        "2": 24487,
+        "3": 330,
+        "4": 27
+      }
+    }
+  },
+  "horizons_min": [
+    15,
+    30,
+    60
+  ]
+}

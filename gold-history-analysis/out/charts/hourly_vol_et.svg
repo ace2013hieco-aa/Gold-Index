@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="360" viewBox="0 0 980 360" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+<text x="20.0" y="26.0" text-anchor="start" font-size="17" fill="#1f2937" font-weight="600" >Intraday activity by New York local hour (ET)</text>
+<text x="20.0" y="46.0" text-anchor="start" font-size="11" fill="#6b7280" font-weight="normal" >Mean realized volatility per ET hour from 30-second returns; quotes stop 16:58 ET and resume 18:01 ET (daily break)</text>
+<line x1="64.0" y1="296.0" x2="956.0" y2="296.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="300.0" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >0</text>
+<line x1="64.0" y1="249.2" x2="956.0" y2="249.2" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="253.2" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >10</text>
+<line x1="64.0" y1="202.4" x2="956.0" y2="202.4" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="206.4" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >20</text>
+<line x1="64.0" y1="155.6" x2="956.0" y2="155.6" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="159.6" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >30</text>
+<line x1="64.0" y1="108.8" x2="956.0" y2="108.8" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="112.8" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >40</text>
+<line x1="64.0" y1="62.0" x2="956.0" y2="62.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="56.0" y="66.0" text-anchor="end" font-size="11" fill="#6b7280" font-weight="normal" >50</text>
+<text x="56.0" y="52.0" text-anchor="end" font-size="10" fill="#6b7280" font-weight="normal" >bps</text>
+<rect x="69.6" y="193.6" width="26.0" height="102.4" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="82.6" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >00</text>
+<rect x="106.7" y="174.5" width="26.0" height="121.5" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="143.9" y="174.1" width="26.0" height="121.9" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="156.9" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >02</text>
+<rect x="181.1" y="166.5" width="26.0" height="129.5" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="218.2" y="172.8" width="26.0" height="123.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="231.2" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >04</text>
+<rect x="255.4" y="184.0" width="26.0" height="112.0" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="292.6" y="185.8" width="26.0" height="110.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="305.6" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >06</text>
+<rect x="329.7" y="173.4" width="26.0" height="122.6" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="366.9" y="126.0" width="26.0" height="170.0" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="379.9" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >08</text>
+<rect x="404.1" y="91.7" width="26.0" height="204.3" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="417.1" y="85.7" text-anchor="middle" font-size="10" fill="#1d4ed8" font-weight="600" >43.6</text>
+<rect x="441.2" y="90.6" width="26.0" height="205.4" fill="#1d4ed8" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="454.2" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >10</text>
+<text x="454.2" y="84.6" text-anchor="middle" font-size="10" fill="#1d4ed8" font-weight="600" >43.9</text>
+<rect x="478.4" y="135.8" width="26.0" height="160.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="515.6" y="163.6" width="26.0" height="132.4" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="528.6" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >12</text>
+<rect x="552.7" y="170.8" width="26.0" height="125.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="589.9" y="177.0" width="26.0" height="119.0" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="602.9" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >14</text>
+<rect x="627.1" y="179.0" width="26.0" height="117.0" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="664.2" y="174.8" width="26.0" height="121.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="677.2" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >16</text>
+<rect x="701.4" y="296.0" width="26.0" height="0.1" fill="#e5e7eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="738.6" y="143.8" width="26.0" height="152.2" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="751.6" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >18</text>
+<rect x="775.7" y="171.2" width="26.0" height="124.8" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="812.9" y="138.2" width="26.0" height="157.8" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="825.9" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >20</text>
+<rect x="850.1" y="143.9" width="26.0" height="152.1" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<rect x="887.2" y="177.9" width="26.0" height="118.1" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="900.2" y="314.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >22</text>
+<rect x="924.4" y="201.4" width="26.0" height="94.6" fill="#2563eb" fill-opacity="1.0" stroke="none" stroke-width="0" rx="2"/>
+<text x="714.4" y="286.0" text-anchor="middle" font-size="10" fill="#6b7280" font-weight="normal" >no quotes</text>
+<text x="751.6" y="137.8" text-anchor="middle" font-size="10" fill="#f59e0b" font-weight="600" >reopen hour</text>
+</svg>

@@ -1,0 +1,9 @@
+mode,from_session,to_session,transitions,immediate_count,immediate_pct,median_delay_s,p90_delay_s,max_delay_s,delays_gt_60s
+same_session,asia,london,214,213,99.53,0.0,0.0,900.0,1
+same_session,london,overlap,214,213,99.53,0.0,0.0,900.0,1
+same_session,off_hours,asia,214,0,0.0,60.0,60.0,1260.0,7
+same_session,overlap,new_york,214,212,99.07,0.0,0.0,1710.0,2
+continuous,asia,london,214,214,100.0,0.0,0.0,0.0,0
+continuous,london,overlap,214,214,100.0,0.0,0.0,0.0,0
+continuous,off_hours,asia,214,0,0.0,60.0,60.0,1260.0,7
+continuous,overlap,new_york,214,213,99.53,0.0,0.0,1710.0,1

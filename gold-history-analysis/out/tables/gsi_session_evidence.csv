@@ -1,0 +1,9 @@
+mode,horizon_min,session,session_label,resolved,directional,hits,hit_rate_pct,mean_return_all_bps
+same_session,60,asia,Asia (19:00-03:00 ET),203514,203514,101748,49.996,0.872
+same_session,60,london,London (03:00-08:00 ET),127904,127904,62646,48.979,-0.1366
+same_session,60,overlap,London/NY overlap (08:00-12:00 ET),102331,102331,50575,49.423,-0.191
+same_session,60,new_york,New York (12:00-17:00 ET),98790,98790,49430,50.035,0.4456
+continuous,60,asia,Asia (19:00-03:00 ET),203514,203514,101945,50.092,0.872
+continuous,60,london,London (03:00-08:00 ET),127934,127934,63086,49.311,-0.1384
+continuous,60,overlap,London/NY overlap (08:00-12:00 ET),102361,102361,50625,49.457,-0.1912
+continuous,60,new_york,New York (12:00-17:00 ET),98820,98820,49616,50.208,0.4423
