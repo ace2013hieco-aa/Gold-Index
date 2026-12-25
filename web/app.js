@@ -198,11 +198,12 @@
     selectedModel: null,
     showRaw: false,
     chartRange: 'all',
+    chartZoom: null,
     loading: false,
     clockSkewMs: 0,
     lastRefreshAt: 0,
     gauge: { score: null },
-    chart: { hoverT: null, layout: null },
+    chart: { hoverT: null, pointerY: 0, layout: null, drag: null },
     drawerOpen: false,
     lastFocus: null,
   };
@@ -1457,16 +1458,33 @@
     renderContextCards();
   }
   // ===================================================================
-  // History chart (Canvas, dual axis, null breaks, hover)
+  // History chart (Canvas, stacked GSI + gold panels, null breaks, hover)
   // ===================================================================
   const CHART_COLORS = {
     comp: '#e8b44a', compRaw: '#f7d28c', base: '#6cb6ff', baseRaw: '#a8d6ff',
-    gold: 'rgba(203, 213, 225, 0.62)', grid: 'rgba(148, 163, 184, 0.1)',
+    gold: '#cbd5e1', grid: 'rgba(148, 163, 184, 0.1)',
+    gridStrong: 'rgba(148, 163, 184, 0.18)',
     axis: 'rgba(129, 144, 167, 0.92)', font: '"Cascadia Mono", Consolas, monospace',
+    suppressed: 'rgba(240, 106, 106, 0.085)',
+    suppressedEdge: 'rgba(240, 106, 106, 0.34)',
+    session: 'rgba(148, 163, 184, 0.17)',
   };
+  const SESSION_LABELS = {
+    overlap: 'OVERLAP', new_york: 'NEW YORK', london: 'LONDON',
+    asia: 'ASIA', off_hours: 'OFF-HOURS', closed: 'CLOSED',
+  };
+  const CHART_TIME_STEPS = [
+    60000, 2 * 60000, 5 * 60000, 10 * 60000, 15 * 60000, 30 * 60000,
+    3600000, 2 * 3600000, 3 * 3600000, 6 * 3600000, 12 * 3600000,
+    86400000, 2 * 86400000, 7 * 86400000,
+  ];
+  const CHART_GAP_BREAK_MS = 3 * 60000;
 
+  let chartCacheDashboard = null;
+  let chartCacheValue = null;
   function chartDataNormalized() {
     const d = state.dashboard;
+    if (d && d === chartCacheDashboard && chartCacheValue) return chartCacheValue;
     const comp = compositeModel(d);
     const base = baselineModel(d);
     const models = (d && d.series && d.series.models) || {};
@@ -1477,29 +1495,53 @@
       evaluated: !!p.evaluated,
       suppressed: !!p.suppressed,
       session: p.session,
+      reasonCodes: Array.isArray(p.reason_codes) ? p.reason_codes.slice() : [],
     })).filter((p) => p.t != null).sort((a, b) => a.t - b.t);
     const gold = ((d && d.series && d.series.gold) || []).map((p) => ({ t: parseMs(p.t), v: Number(p.v) }))
       .filter((p) => p.t != null && Number.isFinite(p.v)).sort((a, b) => a.t - b.t);
-    return {
+    chartCacheDashboard = d;
+    chartCacheValue = {
       compId: comp && comp.config_id,
       baseId: base && base.config_id,
       comp: norm(comp ? models[comp.config_id] : []),
       base: norm(base ? models[base.config_id] : []),
       gold,
     };
+    return chartCacheValue;
   }
-  function chartDomain(comp, base, gold, range) {
-    let min = Infinity; let max = -Infinity;
-    for (const arr of [comp, base, gold]) {
-      for (const p of arr) { if (p.t < min) min = p.t; if (p.t > max) max = p.t; }
+  function rangeLabel(range) {
+    if (range === 'all') return 'all stored history';
+    if (range === 'custom') return 'custom zoom';
+    const mins = Number(range);
+    if (!Number.isFinite(mins) || mins <= 0) return String(range);
+    if (mins % 1440 === 0) return 'last ' + (mins / 1440) + 'd';
+    if (mins % 60 === 0) return 'last ' + (mins / 60) + 'h';
+    return 'last ' + mins + 'm';
+  }
+  function chartDomain(data, range, zoom) {
+    let dataMin = Infinity; let dataMax = -Infinity;
+    for (const arr of [data.comp, data.base, data.gold]) {
+      for (const p of arr) {
+        if (p.t < dataMin) dataMin = p.t;
+        if (p.t > dataMax) dataMax = p.t;
+      }
     }
-    if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-    if (max === min) max = min + 60000;
+    if (!Number.isFinite(dataMin) || !Number.isFinite(dataMax)) return null;
+    if (dataMax <= dataMin) dataMax = dataMin + 60000;
+    if (zoom && Number.isFinite(zoom.min) && Number.isFinite(zoom.max) && zoom.max > zoom.min) {
+      const zmin = Math.max(dataMin, zoom.min);
+      const zmax = Math.min(dataMax, zoom.max);
+      if (zmax > zmin) return { min: zmin, max: zmax, dataMin, dataMax };
+    }
+    let min = dataMin; let max = dataMax;
     if (range !== 'all') {
       const mins = Number(range);
-      if (Number.isFinite(mins) && mins > 0) min = Math.max(min, max - mins * 60000);
+      if (Number.isFinite(mins) && mins > 0) {
+        const start = Math.max(dataMin, dataMax - mins * 60000);
+        if (start < dataMax) min = start;
+      }
     }
-    return { min, max };
+    return { min, max, dataMin, dataMax };
   }
   function findNear(points, t, tol) {
     let lo = 0; let hi = points.length - 1; let best = null; let bestD = Infinity;
@@ -1518,6 +1560,25 @@
     }
     return null;
   }
+  function lastScoredWithin(points, key, dom) {
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i];
+      if (p.t < dom.min - 1 || p.t > dom.max + 1) continue;
+      if (p.evaluated && isNum(p[key])) return p;
+    }
+    return null;
+  }
+  function valueRange(points, key) {
+    let lo = Infinity; let hi = -Infinity;
+    for (const p of points) {
+      const v = p[key];
+      if (!isNum(v)) continue;
+      const x = Number(v);
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+    return Number.isFinite(lo) ? [lo, hi] : null;
+  }
   function nearestCandidate(times, t) {
     if (!times.length) return null;
     let lo = 0; let hi = times.length - 1;
@@ -1528,14 +1589,55 @@
     if (lo > 0 && Math.abs(times[lo - 1] - t) <= Math.abs(times[lo] - t)) lo -= 1;
     return times[lo];
   }
-  function tickLabel(ms, withDate) {
+  function chartTimeTicks(dom, plotW, narrow) {
+    const span = dom.max - dom.min;
+    if (!(span > 0)) return [];
+    const target = clamp(Math.floor(plotW / (narrow ? 84 : 112)), 3, 10);
+    const step = CHART_TIME_STEPS.find((s) => span / s <= target) || CHART_TIME_STEPS[CHART_TIME_STEPS.length - 1];
+    const first = Math.ceil(dom.min / step) * step;
+    const ticks = [];
+    for (let t = first; t <= dom.max; t += step) ticks.push(t);
+    if (!ticks.length) ticks.push(dom.min, dom.max);
+    return ticks;
+  }
+  function tickLabel(ms, spanMs) {
     const dt = new Date(ms);
     const hm = pad2(dt.getUTCHours()) + ':' + pad2(dt.getUTCMinutes());
-    return withDate ? (pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate()) + ' ' + hm) : hm;
+    const md = pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+    if (spanMs >= 20 * 3600000) return md + ' ' + hm;
+    if (spanMs >= 12 * 3600000 && hm === '00:00') return md;
+    return hm;
   }
   function goldAxisLabel(v, span) {
-    const digits = span < 4 ? 2 : (span < 40 ? 1 : 0);
+    const digits = span < 2 ? 2 : (span < 20 ? 1 : 0);
     return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  function sessionSegments(points, dom) {
+    const segs = [];
+    let cur = null;
+    for (const p of points) {
+      if (p.t < dom.min - 1 || p.t > dom.max + 1) continue;
+      const name = p.session || null;
+      if (!name) continue;
+      if (!cur) {
+        cur = { start: Math.max(dom.min, p.t), end: dom.max, name, boundary: false };
+        segs.push(cur);
+      } else if (name !== cur.name) {
+        const boundary = clamp(p.t, dom.min, dom.max);
+        cur.end = boundary;
+        cur = { start: boundary, end: dom.max, name, boundary: true };
+        segs.push(cur);
+      }
+    }
+    return segs.filter((s) => s.end > s.start + 1);
+  }
+  function sessionTitle(name) {
+    const map = {
+      overlap: 'Overlap', new_york: 'New York', london: 'London',
+      asia: 'Asia', off_hours: 'Off-hours', closed: 'Closed',
+    };
+    if (!name) return null;
+    return map[name] || String(name).replace(/_/g, ' ');
   }
 
   function drawChart() {
@@ -1553,116 +1655,242 @@
     ctx.clearRect(0, 0, w, hgt);
 
     const data = chartDataNormalized();
-    const dom = chartDomain(data.comp, data.base, data.gold, state.chartRange);
+    const dom = chartDomain(data, state.chartRange, state.chartZoom);
     if (!dom) { state.chart.layout = null; return; }
     const narrow = w < 620;
-    const left = narrow ? 34 : 42;
-    const right = narrow ? 52 : 66;
-    const top = 20;
-    const bottom = 26;
-    const plotW = Math.max(10, w - left - right);
-    const plotH = Math.max(10, hgt - top - bottom);
+    const left = narrow ? 36 : 44;
+    const right = narrow ? 60 : 72;
+    const top = 22;
+    const bottom = narrow ? 38 : 40;
+    const gap = narrow ? 24 : 30;
+    const plotW = Math.max(40, w - left - right);
+    const availH = Math.max(80, hgt - top - bottom - gap);
+    const goldH = clamp(availH * 0.24, 54, 104);
+    const gsiH = availH - goldH;
+    const gsiTop = top;
+    const gsiBottom = top + gsiH;
+    const goldTop = gsiBottom + gap;
+    const goldBottom = goldTop + goldH;
     const xOf = (t) => left + ((t - dom.min) / (dom.max - dom.min)) * plotW;
-    const yGsi = (v) => top + (1 - clamp(Number(v), 0, 100) / 100) * plotH;
+    const yGsi = (v) => gsiTop + (1 - clamp(Number(v), 0, 100) / 100) * gsiH;
+    const inDom = (p) => p.t >= dom.min - 1 && p.t <= dom.max + 1;
 
-    const compV = data.comp.filter((p) => p.t >= dom.min - 1 && p.t <= dom.max + 1);
-    const baseV = data.base.filter((p) => p.t >= dom.min - 1 && p.t <= dom.max + 1);
-    const goldV = data.gold.filter((p) => p.t >= dom.min - 1 && p.t <= dom.max + 1);
-    const compRawV = compV.filter((p) => isNum(p.raw) && p.evaluated);
+    const compV = data.comp.filter(inDom);
+    const baseV = data.base.filter(inDom);
+    const goldV = data.gold.filter(inDom);
 
-    // Gold scale
+    // Independent gold panel scale
     let gmin = Infinity; let gmax = -Infinity;
     for (const p of goldV) { if (p.v < gmin) gmin = p.v; if (p.v > gmax) gmax = p.v; }
     const hasGold = Number.isFinite(gmin) && Number.isFinite(gmax);
     let gLo = hasGold ? gmin : 0; let gHi = hasGold ? gmax : 1;
     let gSpan = gHi - gLo;
     if (gSpan < 1e-9) { gLo -= 0.5; gHi += 0.5; gSpan = 1; }
-    const padG = gSpan * 0.09;
-    const yGold = (v) => top + (1 - ((v - (gLo - padG)) / ((gHi + padG) - (gLo - padG)))) * plotH;
+    const padG = gSpan * 0.08;
+    const gAxisLo = gLo - padG;
+    const gAxisHi = gHi + padG;
+    const yGold = (v) => goldTop + (1 - ((v - gAxisLo) / (gAxisHi - gAxisLo))) * goldH;
 
-    ctx.font = '10px ' + CHART_COLORS.font;
+    const spanMs = dom.max - dom.min;
+    const ticks = chartTimeTicks(dom, plotW, narrow);
+    const segs = sessionSegments(compV.length ? compV : baseV, dom);
+
+    // Subtle gold panel background
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.028)';
+    ctx.fillRect(left, goldTop, plotW, goldH);
+
+    // Suppressed bands for the composite (GSI panel only). Runs that cross the
+    // left edge of the view are anchored at the edge; long runs get a faint
+    // full-height band, isolated suppressed snapshots become small ticks along
+    // the bottom so they do not read as vertical barcode stripes.
+    const shortSuppressedTicks = [];
+    if (data.comp.length) {
+      const isSuppressed = (p) => p.suppressed || !p.evaluated;
+      let startT = null; let lastT = null; let runCount = 0;
+      const flushBand = (endT, count) => {
+        if (startT == null) return;
+        const s0 = Math.max(startT, dom.min);
+        const e0 = Math.min(endT, dom.max);
+        const duration = endT - startT;
+        const longRun = duration >= 3 * 60000 || count >= 6;
+        if (longRun) {
+          if (e0 > s0) {
+            let x0 = xOf(s0);
+            let x1 = xOf(e0);
+            x0 = clamp(x0, left, left + plotW);
+            x1 = clamp(x1, left, left + plotW);
+            if (x1 - x0 < 2) { const mid = (x0 + x1) / 2; x0 = mid - 1; x1 = mid + 1; }
+            if (x1 > x0) {
+              ctx.fillStyle = CHART_COLORS.suppressed;
+              ctx.fillRect(x0, gsiTop, Math.max(1, x1 - x0), gsiH);
+              ctx.fillStyle = CHART_COLORS.suppressedEdge;
+              ctx.fillRect(x0, gsiBottom - 2, Math.max(1, x1 - x0), 2);
+            }
+          }
+        } else if (e0 >= s0) {
+          const mid = clamp((xOf(s0) + xOf(e0)) / 2, left, left + plotW);
+          shortSuppressedTicks.push(mid);
+        }
+        startT = null; lastT = null; runCount = 0;
+      };
+      for (const p of data.comp) {
+        if (p.t < dom.min - 1) {
+          // Track whether a suppression run is already open at the left edge.
+          if (isSuppressed(p)) {
+            if (startT == null) startT = p.t;
+            lastT = p.t; runCount += 1;
+          } else {
+            startT = null; lastT = null; runCount = 0;
+          }
+          continue;
+        }
+        if (p.t > dom.max + 1) break;
+        if (isSuppressed(p)) {
+          if (startT == null) { startT = p.t; runCount = 0; }
+          lastT = p.t;
+          runCount += 1;
+        } else if (startT != null) {
+          flushBand(p.t, runCount);
+        }
+      }
+      if (startT != null) {
+        const step = data.comp.length > 1 ? Math.max(30000, data.comp[data.comp.length - 1].t - data.comp[data.comp.length - 2].t) : 30000;
+        flushBand(Math.min(dom.max, lastT + step), runCount);
+      }
+    }
+
+    // Vertical time grid across both panels
+    ctx.lineWidth = 1;
+    for (const t of ticks) {
+      const x = Math.round(xOf(t)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, gsiTop); ctx.lineTo(x, goldBottom);
+      ctx.strokeStyle = CHART_COLORS.grid;
+      ctx.stroke();
+    }
+    // UTC midnight separators
+    const dayMs = 86400000;
+    for (let d = Math.ceil(dom.min / dayMs) * dayMs; d <= dom.max; d += dayMs) {
+      const x = Math.round(xOf(d)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, gsiTop); ctx.lineTo(x, goldBottom);
+      ctx.strokeStyle = CHART_COLORS.gridStrong;
+      ctx.setLineDash([2, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Session boundaries + labels in the top strip
+    ctx.font = '8.5px ' + CHART_COLORS.font;
     ctx.textBaseline = 'middle';
+    let lastLabelRight = -Infinity;
+    for (const seg of segs) {
+      const x0 = xOf(seg.start);
+      const x1 = xOf(seg.end);
+      if (seg.boundary && seg.start > dom.min + 1) {
+        const bx = Math.round(x0) + 0.5;
+        ctx.beginPath(); ctx.moveTo(bx, gsiTop); ctx.lineTo(bx, goldBottom);
+        ctx.strokeStyle = CHART_COLORS.session;
+        ctx.setLineDash([2, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const label = SESSION_LABELS[seg.name] || String(seg.name).replace(/_/g, ' ').toUpperCase();
+      if (label && !narrow) {
+        const lx = Math.max(left + 4, x0 + 4);
+        const rightLimit = Math.min(left + plotW - 4, x1 - 4);
+        const tw = ctx.measureText(label).width;
+        if (lx + tw <= rightLimit && lx >= lastLabelRight + 8) {
+          ctx.fillStyle = 'rgba(129, 144, 167, 0.8)';
+          ctx.textAlign = 'left';
+          ctx.fillText(label, lx, 8);
+          lastLabelRight = lx + tw;
+        }
+      }
+    }
 
-    // Horizontal grid + GSI axis labels
+    // GSI panel horizontal grid + left axis labels
+    ctx.font = '9.5px ' + CHART_COLORS.font;
+    ctx.textBaseline = 'middle';
     for (const g of [0, 25, 50, 75, 100]) {
-      const y = yGsi(g);
-      ctx.beginPath();
-      ctx.moveTo(left, y); ctx.lineTo(left + plotW, y);
-      ctx.strokeStyle = g === 50 ? 'rgba(232, 180, 74, 0.34)' : CHART_COLORS.grid;
+      const y = Math.round(yGsi(g)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y);
+      ctx.strokeStyle = g === 50 ? 'rgba(232, 180, 74, 0.4)'
+        : ((g === 0 || g === 100) ? CHART_COLORS.gridStrong : CHART_COLORS.grid);
       ctx.lineWidth = 1;
       ctx.setLineDash(g === 50 ? [4, 4] : []);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.textAlign = 'right';
       ctx.fillStyle = g === 50 ? 'rgba(232, 180, 74, 0.9)' : CHART_COLORS.axis;
-      ctx.fillText(String(g), left - 7, y);
+      ctx.fillText(String(g), left - 8, y);
     }
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(129, 144, 167, 0.75)';
-    ctx.font = '8.5px ' + CHART_COLORS.font;
-    ctx.fillText('GSI', left - 26, top - 9);
-    ctx.textAlign = 'right';
-    ctx.fillText('GOLD $/oz', left + plotW + right - 4, top - 9);
-    ctx.font = '10px ' + CHART_COLORS.font;
-
-    // Time axis + vertical guides
-    const spanMs = dom.max - dom.min;
-    const withDate = spanMs >= 12 * 3600 * 1000;
-    const ticks = narrow ? 3 : 6;
-    for (let i = 0; i <= ticks; i++) {
-      const frac = i / ticks;
-      const t = dom.min + spanMs * frac;
-      const x = left + plotW * frac;
-      if (i > 0 && i < ticks) {
-        ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + plotH);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.055)'; ctx.lineWidth = 1; ctx.stroke();
-      }
-      ctx.fillStyle = 'rgba(129, 144, 167, 0.85)';
-      ctx.textAlign = i === 0 ? 'left' : (i === ticks ? 'right' : 'center');
-      ctx.fillText(tickLabel(t, withDate), x, top + plotH + 14);
+    // Isolated suppressed snapshot markers along the bottom of the GSI panel
+    ctx.fillStyle = 'rgba(240, 106, 106, 0.72)';
+    for (const x of shortSuppressedTicks) {
+      ctx.fillRect(Math.round(x) - 1, gsiBottom - 8, 2, 6);
     }
 
-    // Gold price tape (area + line)
-    if (goldV.length) {
-      const fill = ctx.createLinearGradient(0, top, 0, top + plotH);
-      fill.addColorStop(0, 'rgba(203, 213, 225, 0.12)');
-      fill.addColorStop(1, 'rgba(203, 213, 225, 0.0)');
-      if (goldV.length > 1) {
-        ctx.beginPath();
-        goldV.forEach((p, i) => { const x = xOf(p.t); const y = yGold(p.v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-        ctx.lineTo(xOf(goldV[goldV.length - 1].t), top + plotH);
-        ctx.lineTo(xOf(goldV[0].t), top + plotH);
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
+    // Gold panel horizontal grid + right axis labels
+    if (hasGold) {
+      const gTicks = [gHi, (gHi + gLo) / 2, gLo];
+      for (const v of gTicks) {
+        const y = Math.round(yGold(v)) + 0.5;
+        ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y);
+        ctx.strokeStyle = CHART_COLORS.grid;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.88)';
+        ctx.fillText(goldAxisLabel(v, gSpan), left + plotW + 8, y);
       }
-      ctx.beginPath();
-      goldV.forEach((p, i) => { const x = xOf(p.t); const y = yGold(p.v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-      ctx.strokeStyle = CHART_COLORS.gold;
-      ctx.lineWidth = 1.25;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-      // right axis labels
-      ctx.font = '9.5px ' + CHART_COLORS.font;
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.88)';
+    } else {
       ctx.textAlign = 'left';
-      const realSpan = gmax - gmin;
-      ctx.fillText(goldAxisLabel(gmax, realSpan), left + plotW + 8, top + 4);
-      ctx.fillText(goldAxisLabel(gmin, realSpan), left + plotW + 8, top + plotH - 4);
-      if (plotH > 120) ctx.fillText(goldAxisLabel((gmax + gmin) / 2, realSpan), left + plotW + 8, top + plotH / 2);
+      ctx.fillStyle = CHART_COLORS.axis;
       ctx.font = '10px ' + CHART_COLORS.font;
+      ctx.fillText('no gold observations in view', left + 8, goldTop + goldH / 2);
     }
 
-    // Suppressed observation ticks along the bottom of the plot
-    ctx.fillStyle = 'rgba(240, 106, 106, 0.42)';
-    for (const p of compV) {
-      if (p.suppressed || !p.evaluated) {
-        const x = xOf(p.t);
-        ctx.fillRect(x - 0.5, top + plotH - 4, 1, 4);
+    // Gold price tape in its own panel (breaks across data gaps)
+    if (goldV.length) {
+      const goldSegs = [];
+      let gseg = [];
+      for (let i = 0; i < goldV.length; i++) {
+        if (i > 0 && goldV[i].t - goldV[i - 1].t > CHART_GAP_BREAK_MS) {
+          if (gseg.length) goldSegs.push(gseg);
+          gseg = [];
+        }
+        gseg.push(goldV[i]);
+      }
+      if (gseg.length) goldSegs.push(gseg);
+      const grad = ctx.createLinearGradient(0, goldTop, 0, goldTop + goldH);
+      grad.addColorStop(0, 'rgba(203, 213, 225, 0.11)');
+      grad.addColorStop(1, 'rgba(203, 213, 225, 0.0)');
+      ctx.lineWidth = 1.35;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = CHART_COLORS.gold;
+      for (const gs of goldSegs) {
+        if (gs.length > 1) {
+          ctx.beginPath();
+          gs.forEach((p, i) => { const x = xOf(p.t); const y = yGold(p.v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+          ctx.lineTo(xOf(gs[gs.length - 1].t), goldBottom);
+          ctx.lineTo(xOf(gs[0].t), goldBottom);
+          ctx.closePath();
+          ctx.fillStyle = grad;
+          ctx.fill();
+        }
+        ctx.beginPath();
+        gs.forEach((p, i) => { const x = xOf(p.t); const y = yGold(p.v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+        ctx.stroke();
+        if (gs.length === 1) {
+          const p = gs[0];
+          ctx.beginPath();
+          ctx.arc(xOf(p.t), yGold(p.v), 1.4, 0, Math.PI * 2);
+          ctx.fillStyle = CHART_COLORS.gold;
+          ctx.fill();
+        }
       }
     }
 
-    // Line helper: breaks whenever value is null
+    // GSI lines (null breaks at suppressed observations)
     function line(points, key, color, width, dash, alpha) {
       ctx.save();
       ctx.globalAlpha = alpha == null ? 1 : alpha;
@@ -1673,11 +1901,14 @@
       ctx.setLineDash(dash || []);
       ctx.beginPath();
       let drawing = false;
+      let lastT = null;
       for (const p of points) {
         const v = p[key];
         if (!isNum(v)) { drawing = false; continue; }
+        if (drawing && lastT != null && p.t - lastT > CHART_GAP_BREAK_MS) drawing = false;
         const x = xOf(p.t); const y = yGsi(v);
         if (!drawing) { ctx.moveTo(x, y); drawing = true; } else ctx.lineTo(x, y);
+        lastT = p.t;
       }
       ctx.stroke();
       ctx.restore();
@@ -1696,23 +1927,52 @@
       line(baseV, 'raw', CHART_COLORS.baseRaw, 1.2, [3, 3], 0.55);
       line(compV, 'raw', CHART_COLORS.compRaw, 1.2, [3, 3], 0.7);
     }
-    line(baseV, 'smoothed', CHART_COLORS.base, 2.0, null, 1);
-    line(compV, 'smoothed', CHART_COLORS.comp, 2.2, null, 1);
+    line(baseV, 'smoothed', CHART_COLORS.base, 1.8, null, 0.96);
+    line(compV, 'smoothed', CHART_COLORS.comp, 2.3, null, 1);
 
     const lastComp = lastFinite(compV, 'smoothed');
     const lastBase = lastFinite(baseV, 'smoothed');
     const lastGold = goldV.length ? goldV[goldV.length - 1] : null;
-    if (lastBase) dot(xOf(lastBase.t), yGsi(lastBase.smoothed), CHART_COLORS.base);
-    if (lastComp) dot(xOf(lastComp.t), yGsi(lastComp.smoothed), CHART_COLORS.comp);
+    if (lastBase) dot(xOf(lastBase.t), yGsi(lastBase.smoothed), CHART_COLORS.base, 3.1);
+    if (lastComp) dot(xOf(lastComp.t), yGsi(lastComp.smoothed), CHART_COLORS.comp, 3.6);
     if (lastGold) dot(xOf(lastGold.t), yGold(lastGold.v), 'rgba(226, 232, 240, 0.85)', 2.4);
+
+    // Axis titles
+    ctx.font = '8.5px ' + CHART_COLORS.font;
+    ctx.fillStyle = 'rgba(129, 144, 167, 0.72)';
+    ctx.textAlign = 'left';
+    ctx.fillText('GSI', Math.max(2, left - 36), gsiTop + 10);
+    ctx.fillText('GOLD', left, goldTop - 10);
+    if (!narrow) {
+      ctx.textAlign = 'right';
+      ctx.fillText('USD/oz · independent scale from GSI', left + plotW, goldTop - 10);
+    }
+
+    // Time axis labels
+    ctx.font = narrow ? '8.5px ' + CHART_COLORS.font : '9.5px ' + CHART_COLORS.font;
+    ctx.textBaseline = 'middle';
+    for (const t of ticks) {
+      const x = xOf(t);
+      const label = tickLabel(t, spanMs);
+      ctx.fillStyle = 'rgba(129, 144, 167, 0.88)';
+      if (x < left + 26) ctx.textAlign = 'left';
+      else if (x > left + plotW - 26) ctx.textAlign = 'right';
+      else ctx.textAlign = 'center';
+      ctx.fillText(label, x, goldBottom + 15);
+    }
+    ctx.textAlign = 'right';
+    ctx.font = '8px ' + CHART_COLORS.font;
+    ctx.fillStyle = 'rgba(129, 144, 167, 0.68)';
+    ctx.fillText('UTC', left + plotW, goldBottom + 29);
+    ctx.textAlign = 'left';
 
     // Hover crosshair
     const hoverT = state.chart.hoverT;
     if (hoverT != null && hoverT >= dom.min && hoverT <= dom.max) {
-      const hx = xOf(hoverT);
+      const hx = Math.round(xOf(hoverT)) + 0.5;
       ctx.beginPath();
-      ctx.moveTo(hx, top); ctx.lineTo(hx, top + plotH);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.moveTo(hx, gsiTop); ctx.lineTo(hx, goldBottom);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.stroke();
@@ -1720,16 +1980,44 @@
       const cp = findNear(compV, hoverT, 1500);
       const bp = findNear(baseV, hoverT, 1500);
       const gp = findNear(goldV, hoverT, 90000);
-      if (cp && isNum(cp.smoothed)) dot(xOf(cp.t), yGsi(cp.smoothed), CHART_COLORS.comp, 3.6);
-      if (bp && isNum(bp.smoothed)) dot(xOf(bp.t), yGsi(bp.smoothed), CHART_COLORS.base, 3.6);
+      if (cp && isNum(cp.smoothed)) {
+        const hy = yGsi(cp.smoothed);
+        ctx.beginPath(); ctx.moveTo(left, hy); ctx.lineTo(left + plotW, hy);
+        ctx.strokeStyle = 'rgba(232, 180, 74, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        dot(xOf(cp.t), hy, CHART_COLORS.comp, 3.6);
+      }
+      if (bp && isNum(bp.smoothed)) dot(xOf(bp.t), yGsi(bp.smoothed), CHART_COLORS.base, 3.4);
       if (gp) dot(xOf(gp.t), yGold(gp.v), '#e2e8f0', 2.8);
+    }
+
+    // Drag-to-zoom selection overlay
+    const drag = state.chart.drag;
+    if (drag && drag.moved && drag.x1 != null) {
+      const dx0 = clamp(Math.min(drag.x0, drag.x1), left, left + plotW);
+      const dx1 = clamp(Math.max(drag.x0, drag.x1), left, left + plotW);
+      if (dx1 > dx0) {
+        ctx.fillStyle = 'rgba(232, 180, 74, 0.12)';
+        ctx.fillRect(dx0, gsiTop, dx1 - dx0, gsiH);
+        ctx.fillRect(dx0, goldTop, dx1 - dx0, goldH);
+        ctx.strokeStyle = 'rgba(232, 180, 74, 0.65)';
+        ctx.lineWidth = 1;
+        const rw = Math.max(1, Math.round(dx1 - dx0) - 1);
+        ctx.strokeRect(Math.round(dx0) + 0.5, Math.round(gsiTop) + 0.5, rw, Math.round(gsiH) - 1);
+        ctx.strokeRect(Math.round(dx0) + 0.5, Math.round(goldTop) + 0.5, rw, Math.round(goldH) - 1);
+      }
     }
 
     // Candidate hover timestamps (union of stored observation times in domain)
     const tset = new Set();
     for (const arr of [compV, baseV, goldV]) for (const p of arr) tset.add(p.t);
     const times = Array.from(tset).sort((a, b) => a - b);
-    state.chart.layout = { dom, left, top, plotW, plotH, times, goldV };
+    state.chart.layout = {
+      dom, left, top: gsiTop, plotW,
+      gsiTop, gsiBottom, goldTop, goldBottom,
+      times, goldV, compV, baseV,
+    };
   }
 
   function tooltipRow(color, label, value, cls) {
@@ -1738,8 +2026,9 @@
       h('b', { class: cls || '' }, value)
     );
   }
-  function setChartHover(t) {
+  function setChartHover(t, pointerY) {
     state.chart.hoverT = t == null ? null : t;
+    if (t != null && isNum(pointerY)) state.chart.pointerY = Number(pointerY);
     const tip = $('#chartTooltip');
     const wrap = $('#chartWrap');
     drawChart();
@@ -1754,7 +2043,10 @@
     const goldP = findNear(data.gold, t, 90000);
     const sess = (compP && compP.session) || (baseP && baseP.session) || null;
     const rows = [];
-    rows.push(h('div', { class: 'tt-head' }, h('span', null, fmtUtcDateTime(t)), sess ? h('small', null, String(sess).replace(/_/g, ' ')) : null));
+    rows.push(h('div', { class: 'tt-head' },
+      h('span', null, fmtUtcDateTime(t)),
+      sess ? h('small', null, sessionTitle(sess)) : null
+    ));
 
     if (compP) {
       if (compP.evaluated && isNum(compP.smoothed)) {
@@ -1777,22 +2069,42 @@
     } else {
       rows.push(tooltipRow(null, 'Baseline', 'no snapshot', 'muted'));
     }
+    if (compP && baseP && compP.evaluated && baseP.evaluated && isNum(compP.smoothed) && isNum(baseP.smoothed)) {
+      const diff = compP.smoothed - baseP.smoothed;
+      rows.push(tooltipRow(null, 'Composite − baseline', signed(diff, 2) + ' pts', valClass(diff)));
+    }
     rows.push(h('div', { class: 'tt-sep' }));
     rows.push(tooltipRow(null, 'Gold' + (goldP && Math.abs(goldP.t - t) > 1000 ? ' (' + fmtUtcTime(goldP.t) + ')' : ''), goldP ? price(goldP.v, 2) : '—'));
-    if ((compP && compP.suppressed) || (baseP && baseP.suppressed)) {
-      rows.push(h('div', { class: 'tt-sep' }));
-      rows.push(h('div', { class: 'muted', style: { fontSize: '9.5px', lineHeight: '1.4' } }, 'Suppressed snapshot — score intentionally absent, smoothing state unchanged.'));
+    const codes = [];
+    const addCodes = (p) => {
+      if (!p || !Array.isArray(p.reasonCodes)) return;
+      for (const c of p.reasonCodes) if (codes.indexOf(c) === -1) codes.push(c);
+    };
+    const compSupp = !!(compP && (compP.suppressed || !compP.evaluated));
+    const baseSupp = !!(baseP && (baseP.suppressed || !baseP.evaluated));
+    if (compSupp) addCodes(compP);
+    if (baseSupp) addCodes(baseP);
+    if (codes.length) {
+      const text = codes.slice(0, 5).join(' · ') + (codes.length > 5 ? ' …' : '');
+      rows.push(h('div', { class: 'tt-note' }, 'Suppressed: ', h('code', null, text)));
+      const which = compSupp && baseSupp ? 'Composite and baseline had' : (compSupp ? 'Composite had' : 'Baseline had');
+      rows.push(h('div', { class: 'tt-note' }, `${which} no causal score at this snapshot; lines break rather than interpolate.`));
+    } else if (compSupp || baseSupp) {
+      rows.push(h('div', { class: 'tt-note' }, 'Suppressed snapshot — no causal score; smoothing state unchanged.'));
     }
     setChildren(tip, rows);
     tip.classList.remove('hidden');
     const wrapRect = wrap.getBoundingClientRect();
     const tipRect = tip.getBoundingClientRect();
-    const hx = layout.left + ((clamp(t, layout.dom.min, layout.dom.max) - layout.dom.min) / (layout.dom.max - layout.dom.min)) * layout.plotW;
+    const dom = layout.dom;
+    const hx = layout.left + ((clamp(t, dom.min, dom.max) - dom.min) / (dom.max - dom.min)) * layout.plotW;
     let leftPos = hx + 14;
     if (leftPos + tipRect.width > wrapRect.width - 6) leftPos = hx - tipRect.width - 14;
     leftPos = clamp(leftPos, 6, Math.max(6, wrapRect.width - tipRect.width - 6));
-    let topPos = 10;
-    if (topPos + tipRect.height > wrapRect.height - 6) topPos = Math.max(6, wrapRect.height - tipRect.height - 6);
+    const py = isNum(state.chart.pointerY) ? state.chart.pointerY : layout.gsiTop + 10;
+    let topPos = py + 18;
+    if (topPos + tipRect.height > wrapRect.height - 6) topPos = py - tipRect.height - 18;
+    topPos = clamp(topPos, 6, Math.max(6, wrapRect.height - tipRect.height - 6));
     tip.style.left = Math.round(leftPos) + 'px';
     tip.style.top = Math.round(topPos) + 'px';
   }
@@ -1804,10 +2116,11 @@
     const foot = $('#chartFoot');
     const empty = $('#chartEmpty');
     const sub = $('#chartSub');
+    const resetBtn = $('#chartResetZoom');
     const data = chartDataNormalized();
+    const dom = chartDomain(data, state.chartRange, state.chartZoom);
     const compN = data.comp.length; const baseN = data.base.length; const goldN = data.gold.length;
-    const compScored = data.comp.filter((p) => p.evaluated).length;
-    const baseScored = data.base.filter((p) => p.evaluated).length;
+    const compScoredAll = data.comp.filter((p) => p.evaluated).length;
     const anyPts = compN + baseN + goldN > 0;
 
     // Controls state
@@ -1817,26 +2130,38 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     $$('[data-action="range"]').forEach((b) => {
-      const on = b.dataset.range === state.chartRange;
+      const on = state.chartRange !== 'custom' && b.dataset.range === state.chartRange;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    if (resetBtn) resetBtn.classList.toggle('hidden', !state.chartZoom);
     if (sub) {
-      const rlabel = state.chartRange === 'all' ? 'all stored history' : ('last ' + state.chartRange + ' minutes');
-      sub.textContent = `Causal, quality-gated observations · range: ${rlabel} · hover for exact values`;
+      let rlabel;
+      if (state.chartZoom && dom) {
+        rlabel = `zoomed ${fmtUtcDateTime(dom.min)} → ${fmtUtcDateTime(dom.max)}`;
+      } else {
+        rlabel = `range: ${rangeLabel(state.chartRange)}`;
+      }
+      sub.textContent = `Causal, quality-gated observations · GSI panel 0–100 over independent gold panel · ${rlabel} · drag to zoom · hover for values`;
     }
 
+    const domFilter = (p) => dom && p.t >= dom.min - 1 && p.t <= dom.max + 1;
+    const lastComp = dom ? lastScoredWithin(data.comp, 'smoothed', dom) : null;
+    const lastBase = dom ? lastScoredWithin(data.base, 'smoothed', dom) : null;
+    const goldInView = dom ? data.gold.filter(domFilter) : [];
+    const lastGold = goldInView.length ? goldInView[goldInView.length - 1] : null;
+
     const items = [
-      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch' }), 'Composite GSI (smoothed)'),
-      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch blue' }), 'Baseline GSI (smoothed)'),
+      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch' }), 'Composite GSI', h('b', null, lastComp ? n(lastComp.smoothed, 2) : '—')),
+      h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch blue' }), 'Baseline GSI', h('b', null, lastBase ? n(lastBase.smoothed, 2) : '—')),
     ];
     if (state.showRaw) {
-      items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch dashed' }), 'Composite raw'));
-      items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch blue-dashed' }), 'Baseline raw'));
+      items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch dashed' }), 'Composite raw', h('b', null, lastComp && isNum(lastComp.raw) ? n(lastComp.raw, 2) : '—')));
+      items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch blue-dashed' }), 'Baseline raw', h('b', null, lastBase && isNum(lastBase.raw) ? n(lastBase.raw, 2) : '—')));
     }
-    items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch silver' }), 'Gold price (right axis)'));
-    items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch dot', style: { background: '#f06a6a' } }), 'Suppressed snapshot ticks'));
-    items.push(h('span', { class: 'legend-note' }, 'null breaks = score suppressed · 50 = neutral'));
+    items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch silver' }), 'Gold $/oz', h('b', null, lastGold ? price(lastGold.v, 2) : '—')));
+    items.push(h('span', { class: 'legend-item' }, h('span', { class: 'legend-swatch band' }), 'Suppressed (composite)'));
+    items.push(h('span', { class: 'legend-note' }, 'Neutral = 50 · gold panel uses a separate scale'));
     setChildren(legend, items);
 
     if (empty) {
@@ -1853,19 +2178,45 @@
     }
 
     if (foot) {
-      let text;
+      let text = '';
       if (!anyPts) {
         text = 'Waiting for the first stored cycle. Nothing is seeded or backfilled in LIVE mode.';
       } else if (compN === 0) {
         text = 'No composite snapshots stored yet; gold tape and any available baseline snapshots are shown.';
-      } else if (compScored === 0) {
+      } else if (compScoredAll === 0) {
         const comp = compositeModel(d);
         const disp = comp && comp.latest && comp.latest.display ? comp.latest.display.explanation : '';
-        text = `Warm-up in progress — ${compN} snapshot${compN === 1 ? '' : 's'} stored, 0 scored yet. Gold tape and suppressed ticks are shown; GSI lines begin once all nine subfeature baselines hold 30 prior samples (pooled across sessions). ${disp || ''}`;
+        text = `Warm-up in progress — ${compN} snapshot${compN === 1 ? '' : 's'} stored, 0 scored yet. Gold tape and suppression bands are shown; GSI lines begin once all nine subfeature baselines hold 30 prior samples (pooled across sessions). ${disp || ''}`;
       } else {
-        text = `Composite: ${compScored} scored / ${Math.max(0, compN - compScored)} suppressed · Baseline: ${baseScored} scored / ${Math.max(0, baseN - baseScored)} suppressed. `
-          + 'Lines break at suppressed snapshots; nothing is interpolated across gaps. Gold price is plotted on the right axis. '
-          + (d.simulated ? 'SIMULATED fixture — synthetic cycles for software demonstration only; not market history.' : 'History is accumulated only from stored live poll cycles; no pre-run intraday history was seeded.');
+        const compVisible = data.comp.filter(domFilter);
+        const baseVisible = data.base.filter(domFilter);
+        const compScoredV = compVisible.filter((p) => p.evaluated && isNum(p.smoothed));
+        const baseScoredV = baseVisible.filter((p) => p.evaluated && isNum(p.smoothed));
+        const compSuppressedV = compVisible.length - compScoredV.length;
+        if (compScoredV.length === 0) {
+          if (compVisible.length === 0) {
+            text = `No stored snapshots in this ${state.chartZoom ? 'zoomed window' : 'range'}. Widen the selection or press Reset zoom.`;
+          } else {
+            text = `No scored composite snapshots in this ${state.chartZoom ? 'zoomed window' : 'range'} — ${compVisible.length} suppressed snapshot${compVisible.length === 1 ? '' : 's'}. Widen the range or reset zoom.`;
+          }
+        } else {
+          const compRange = valueRange(compScoredV, 'smoothed');
+          const baseRange = valueRange(baseScoredV, 'smoothed');
+          const goldRange = valueRange(goldInView, 'v');
+          const lastC = lastComp || compScoredV[compScoredV.length - 1];
+          const parts = [`${state.chartZoom ? 'Zoomed window' : 'Visible window'}: Composite ${compScoredV.length} scored / ${compSuppressedV} suppressed`];
+          if (compRange) parts.push(`Composite ${n(compRange[0], 2)}–${n(compRange[1], 2)} (latest ${n(lastC.smoothed, 2)})`);
+          if (baseRange) parts.push(`Baseline ${n(baseRange[0], 2)}–${n(baseRange[1], 2)}`);
+          if (goldRange) {
+            let goldBit = `Gold ${price(goldRange[0], 2)}–${price(goldRange[1], 2)}`;
+            if (goldInView.length > 1 && goldInView[0].v) {
+              goldBit += ` (${pct(goldInView[goldInView.length - 1].v / goldInView[0].v - 1, 2)} in view)`;
+            }
+            parts.push(goldBit);
+          }
+          text = parts.join(' · ') + '. Lines break at suppressed snapshots; nothing is interpolated across gaps. '
+            + (d.simulated ? 'SIMULATED fixture — synthetic cycles for software demonstration only; not market history.' : 'History is accumulated only from stored live poll cycles; no pre-run intraday history was seeded.');
+        }
       }
       foot.textContent = text;
     }
@@ -1875,6 +2226,7 @@
     renderChartMeta();
     window.requestAnimationFrame(() => drawChart());
   }
+
   // ===================================================================
   // History browser + snapshot drawer
   // ===================================================================
@@ -2942,24 +3294,129 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
   // ===================================================================
   // Chart pointer interaction, nav scroll spy, events & init
   // ===================================================================
-  function chartPointerMove(e) {
-    const layout = state.chart.layout;
+  function chartPointerPosition(e) {
     const wrap = $('#chartWrap');
-    if (!layout || !wrap) return;
+    if (!wrap) return null;
     const rect = wrap.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    if (x < layout.left || x > layout.left + layout.plotW || y < 0 || y > rect.height) {
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top, wrap };
+  }
+  function chartPlotContains(layout, x, y) {
+    return !!layout && x >= layout.left && x <= layout.left + layout.plotW
+      && y >= layout.gsiTop && y <= layout.goldBottom;
+  }
+  function chartPointerMove(e) {
+    const pos = chartPointerPosition(e);
+    const layout = state.chart.layout;
+    if (!pos || !layout) return;
+    if (state.chart.drag) {
+      state.chart.drag.x1 = clamp(pos.x, layout.left, layout.left + layout.plotW);
+      state.chart.drag.moved = Math.abs(state.chart.drag.x1 - state.chart.drag.x0) > 3;
+      const tip = $('#chartTooltip');
+      if (tip) tip.classList.add('hidden');
+      drawChart();
+      return;
+    }
+    if (!chartPlotContains(layout, pos.x, pos.y)) {
       if (state.chart.hoverT != null) setChartHover(null);
       return;
     }
-    const t = layout.dom.min + ((x - layout.left) / layout.plotW) * (layout.dom.max - layout.dom.min);
+    const t = layout.dom.min + ((pos.x - layout.left) / layout.plotW) * (layout.dom.max - layout.dom.min);
     const near = nearestCandidate(layout.times, t);
     if (near == null) { if (state.chart.hoverT != null) setChartHover(null); return; }
-    if (state.chart.hoverT !== near) setChartHover(near);
+    if (state.chart.hoverT !== near || Math.abs((state.chart.pointerY || 0) - pos.y) > 40) {
+      setChartHover(near, pos.y);
+    }
+  }
+  function chartPointerDown(e) {
+    const layout = state.chart.layout;
+    const wrap = $('#chartWrap');
+    if (!layout || !wrap || e.button !== 0) return;
+    const rect = wrap.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (!chartPlotContains(layout, x, y)) return;
+    e.preventDefault();
+    state.chart.hoverT = null;
+    const tip = $('#chartTooltip');
+    if (tip) tip.classList.add('hidden');
+    const x0 = clamp(x, layout.left, layout.left + layout.plotW);
+    state.chart.drag = { pointerId: e.pointerId, x0, x1: x0, moved: false };
+    wrap.classList.add('dragging');
+    try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    drawChart();
+  }
+  function resetChartZoom() {
+    const base = state.chartZoom && state.chartZoom.baseRange ? state.chartZoom.baseRange : 'all';
+    state.chartZoom = null;
+    state.chartRange = base === 'custom' ? 'all' : base;
+    state.chart.hoverT = null;
+    renderChartMeta();
+    drawChart();
+  }
+  function chartPointerUp(e) {
+    const wrap = $('#chartWrap');
+    const drag = state.chart.drag;
+    if (!drag) return;
+    state.chart.drag = null;
+    if (wrap) {
+      wrap.classList.remove('dragging');
+      try { wrap.releasePointerCapture(drag.pointerId); } catch (err) { /* ignore */ }
+    }
+    const layout = state.chart.layout;
+    if (drag.moved && drag.x1 != null && layout && Math.abs(drag.x1 - drag.x0) >= 8) {
+      const span = layout.dom.max - layout.dom.min;
+      const xa = Math.min(drag.x0, drag.x1);
+      const xb = Math.max(drag.x0, drag.x1);
+      const t0 = layout.dom.min + ((xa - layout.left) / layout.plotW) * span;
+      const t1 = layout.dom.min + ((xb - layout.left) / layout.plotW) * span;
+      if (t1 - t0 >= 1000) {
+        const baseRange = state.chartZoom && state.chartZoom.baseRange
+          ? state.chartZoom.baseRange
+          : (state.chartRange === 'custom' ? 'all' : state.chartRange);
+        state.chartZoom = {
+          min: Math.max(layout.dom.min, t0),
+          max: Math.min(layout.dom.max, t1),
+          baseRange,
+        };
+        state.chartRange = 'custom';
+        state.chart.hoverT = null;
+        renderChartMeta();
+        drawChart();
+        return;
+      }
+    }
+    drawChart();
+    const newLayout = state.chart.layout;
+    if (newLayout && wrap) {
+      const rect = wrap.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (chartPlotContains(newLayout, x, y) && newLayout.times.length) {
+        const t = newLayout.dom.min + ((x - newLayout.left) / newLayout.plotW) * (newLayout.dom.max - newLayout.dom.min);
+        const near = nearestCandidate(newLayout.times, t);
+        if (near != null) setChartHover(near, y);
+      }
+    }
+  }
+  function chartPointerCancel() {
+    const wrap = $('#chartWrap');
+    const drag = state.chart.drag;
+    if (!drag) return;
+    state.chart.drag = null;
+    if (wrap) {
+      wrap.classList.remove('dragging');
+      try { wrap.releasePointerCapture(drag.pointerId); } catch (err) { /* ignore */ }
+    }
+    drawChart();
   }
   function chartPointerLeave() {
+    if (state.chart.drag) return;
     if (state.chart.hoverT != null) setChartHover(null);
+  }
+  function chartDoubleClick(e) {
+    if (!state.chartZoom) return;
+    e.preventDefault();
+    resetChartZoom();
   }
 
   let scrollSpyRaf = null;
@@ -3013,8 +3470,13 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
       } else if (action === 'range') {
         e.preventDefault();
         state.chartRange = el.dataset.range || 'all';
+        state.chartZoom = null;
+        state.chart.hoverT = null;
         renderChartMeta();
         drawChart();
+      } else if (action === 'reset-zoom') {
+        e.preventDefault();
+        resetChartZoom();
       } else if (action === 'page') {
         e.preventDefault();
         const q = state.historyQuery;
@@ -3099,9 +3561,12 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
     // Chart pointer
     const wrap = $('#chartWrap');
     if (wrap) {
+      wrap.addEventListener('pointerdown', chartPointerDown);
       wrap.addEventListener('pointermove', chartPointerMove);
+      wrap.addEventListener('pointerup', chartPointerUp);
+      wrap.addEventListener('pointercancel', chartPointerCancel);
       wrap.addEventListener('pointerleave', chartPointerLeave);
-      wrap.addEventListener('pointercancel', chartPointerLeave);
+      wrap.addEventListener('dblclick', chartDoubleClick);
     }
 
     // Resize
@@ -3112,7 +3577,7 @@ reset to raw if first valid score, gap > ${fmtLimit(resetGap)} min, or invalid �
         resizeRaf = null;
         redrawGauge();
         drawChart();
-        if (state.chart.hoverT != null) setChartHover(state.chart.hoverT);
+        if (state.chart.hoverT != null) setChartHover(state.chart.hoverT, state.chart.pointerY);
       });
     };
     window.addEventListener('resize', redraw);

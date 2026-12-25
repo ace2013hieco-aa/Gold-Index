@@ -376,6 +376,9 @@ class TestSimulatedServer(ServerBase, unittest.TestCase):
             self.assertEqual(sum(1 for p in pts if p["evaluated"]), 190)
             self.assertTrue(all(p["raw"] is None and p["smoothed"] is None for p in pts if p["suppressed"]))
             self.assertTrue(all(p["raw"] is not None and p["smoothed"] is not None for p in pts if p["evaluated"]))
+            self.assertTrue(all(isinstance(p["reason_codes"], list) for p in pts))
+            self.assertTrue(all(p["reason_codes"] for p in pts if p["suppressed"]))
+            self.assertTrue(all(p["reason_codes"] == [] for p in pts if p["evaluated"]))
         market = d["market"]
         self.assertIsNotNone(market["gold"])
         self.assertIsNotNone(market["silver"])

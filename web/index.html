@@ -167,7 +167,7 @@
         <div class="chart-head">
           <div>
             <h3 class="card-title">Composite vs baseline GSI with gold</h3>
-            <p class="card-sub" id="chartSub">Causal, quality-gated observations · hover for exact values</p>
+            <p class="card-sub" id="chartSub">Causal, quality-gated observations · stacked GSI and gold panels · drag to zoom · hover for values</p>
           </div>
           <div class="chart-controls">
             <div class="seg-group" role="group" aria-label="Show raw scores">
@@ -176,14 +176,18 @@
             </div>
             <div class="seg-group" role="group" aria-label="Chart time range">
               <button type="button" class="seg" data-action="range" data-range="30" aria-pressed="false">30m</button>
-              <button type="button" class="seg" data-action="range" data-range="60" aria-pressed="false">1h</button>
+              <button type="button" class="seg" data-action="range" data-range="120" aria-pressed="false">2h</button>
+              <button type="button" class="seg" data-action="range" data-range="360" aria-pressed="false">6h</button>
+              <button type="button" class="seg" data-action="range" data-range="720" aria-pressed="false">12h</button>
+              <button type="button" class="seg" data-action="range" data-range="1440" aria-pressed="false">24h</button>
               <button type="button" class="seg active" data-action="range" data-range="all" aria-pressed="true">All</button>
             </div>
+            <button type="button" class="seg zoom-reset hidden" id="chartResetZoom" data-action="reset-zoom">Reset zoom</button>
           </div>
         </div>
         <div class="chart-legend" id="chartLegend"></div>
         <div class="chart-wrap" id="chartWrap">
-          <canvas id="gsiChart" role="img" aria-label="GSI composite, baseline and gold price history chart"></canvas>
+          <canvas id="gsiChart" role="img" aria-label="GSI composite and baseline (0 to 100 scale) above an independently scaled gold price panel; historical scores break at suppressed observations"></canvas>
           <div id="chartTooltip" class="chart-tooltip hidden" aria-hidden="true"></div>
           <div id="chartEmpty" class="chart-empty hidden"></div>
         </div>

@@ -185,6 +185,18 @@ def _gold_by_cycle(normalized: list[dict[str, Any]]) -> dict[int, float | None]:
     return out
 
 
+def _suppression_codes(snap: dict[str, Any]) -> list[str]:
+    codes: set[str] = set()
+    for item in snap.get("suppression_reasons") or []:
+        if isinstance(item, dict):
+            code = item.get("code")
+        else:
+            code = None
+        if code:
+            codes.add(str(code))
+    return sorted(codes)
+
+
 def build_series(normalized: list[dict[str, Any]], snapshots: list[dict[str, Any]], configs: list[dict[str, Any]]) -> dict[str, Any]:
     gold_points = []
     for cyc in normalized:
@@ -196,15 +208,18 @@ def build_series(normalized: list[dict[str, Any]], snapshots: list[dict[str, Any
         if snap["config_id"] not in by_config:
             continue
         # Include suppressed points as null breaks so charts never imply that a
-        # score existed while the model was suppressed.
+        # score existed while the model was suppressed. reason_codes lets the
+        # chart tooltip explain why a point is missing without exposing full details.
+        evaluated = bool(snap.get("evaluated"))
         by_config[snap["config_id"]].append(
             {
                 "t": snap["as_of"],
                 "raw": snap.get("raw_gsi"),
                 "smoothed": snap.get("smoothed_gsi"),
-                "evaluated": bool(snap.get("evaluated")),
+                "evaluated": evaluated,
                 "suppressed": bool(snap.get("suppressed")),
                 "session": snap["session"]["name"],
+                "reason_codes": [] if evaluated else _suppression_codes(snap),
             }
         )
     return {"gold": gold_points, "models": by_config}
