@@ -18,16 +18,17 @@ Runtime needs only Python 3.12 standard library, SQLite and a browser. No pip in
 | `gsi/db.py` | SQLite schema, snapshots, outcomes, cache generation counters. |
 | `gsi/outcomes.py`, `gsi/evidence.py` | Forward gold returns (15/30/60 min), counts, Spearman correlation, buckets, leave-one-factor-out ablation. |
 | `gsi/dashboard.py` | Builds dashboard payloads and history series, including `reason_codes` for suppressed points. |
-| `gsi/server.py` | Read-only HTTP API and static file server (default `127.0.0.1:8765`). |
+| `gsi/server.py` | Read-only HTTP API and static file server (default `127.0.0.1:8765`); includes the Phase 1 `GET`/`HEAD /api/market/status` and `/api/market/candles` routes. |
+| `gsi/marketdata/`, `gsi/chart_api.py` | Phase 1 data layer only: `MarketDataProvider` interface, pure sample-derived UTC candle builder (`gold_usd` admission, rejection/dedupe, gaps, quality metadata), read-only `GoldApiSnapshotProvider` over stored `raw_cycles` with strict stored `meta.mode` enforcement, and strict query validation for the two market endpoints. No chart UI/library, indicators, drawings, persistence or exhaustion classifier. See `specifications/charting-workspace.md` §20. |
 | `gsi/context.py`, `gsi/export.py`, `gsi/simulate.py` | Context data, CSV/JSON exports + manifest, isolated simulated data. |
 | `gsi/archive.py` | Permanent daily archive: UTC day folders (`data/daily/`, `data/simulated/daily/`), lifecycle, checksums, revisions/audit, verification, regeneration, read-only day access and matched comparisons. |
 | `configs/*.json` | Versioned model parameters (weights, gates, smoothing, horizons). Config hash is tracked. |
 | `web/index.html`, `web/app.js`, `web/styles.css` | Vanilla JS dashboard. `app.js` holds the chart, interaction and tooltip code. |
-| `tests/` | 253 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
+| `tests/` | 370 pytest tests + 120 subtests (`python -m unittest discover` sees 187 unittest cases). No network access. `tests/test_marketdata.py` and `tests/test_chart_api.py` cover the Phase 1 market-data layer and endpoints. |
 | `tools/ui_smoke.py`, `tools/ui_chart_check.py`, `tools/ui_archive_check.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke, chart and historical-archive checks, screenshot capture. |
 | `tools/live_inventory.py` | Read-only, aggregate-only inventory strictly for databases whose own stored `meta.mode` is `LIVE` (filename never trusted; `SIMULATED`/missing/unknown/malformed rejected with exit 2 and no report; SQLite `mode=ro`, no raw prices, no writes/DB creation); 54 tests in `tests/test_live_inventory.py`; usage in README and `specifications/charting-workspace.md` §4. |
 | `tools/verify_archive.py` | Verifies any archive folder, including the committed sample `data/sample/daily/2026-12-23/`. |
-| `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, dated reports, roadmap, source register. |
+| `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, charting-workspace design and Phase 1 data-layer record, dated reports, roadmap, source register. |
 | `exports/`, `screenshots/`, `data/sample/` | Generated CSV/JSON exports, dashboard and archive captures, verified SIMULATED sample archive. |
 
 ## Architecture
@@ -47,7 +48,7 @@ Gold-API.com (8 endpoints)
 ```
 
 - Two models run independently: a Free-Data Composite (gold 0.60, synthetic USD basket 0.25, silver 0.15) and a Gold Momentum Baseline (gold 1.00).
-- Every read endpoint is side-effect free: no fetching, no writes, no outcome resolution. The collector or an explicit CLI write refreshes caches.
+- Every read endpoint is side-effect free: no fetching, no writes, no outcome resolution. The collector or an explicit CLI write refreshes caches. The Phase 1 market endpoints (`/api/market/status`, `/api/market/candles`) read `raw_cycles` through a separate SQLite read-only connection (`mode=ro`, `PRAGMA query_only=ON`) and never fetch market data; candles are `sample-derived` from periodic last-price snapshots, never exchange OHLC, with `volume: null`.
 - Live and simulated modes use separate SQLite stores, separate exports and separate daily archive trees (`data/daily/` vs `data/simulated/daily/`). Simulated data cannot enter live. The read-only inventory helper additionally requires the selected database's own stored `meta.mode` to be exactly `LIVE`; it never trusts the filename and rejects `SIMULATED`, missing, unknown or malformed mode metadata.
 - Daily archives are deterministic exports of committed SQLite records with lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; finalized days are immutable (changes go to audited `_revisions/`), and the dashboard's Historical archive section reads archive files only.
 - When any quality gate fails, the score is suppressed and the line breaks. Nothing is interpolated.
@@ -58,6 +59,9 @@ Gold-API.com (8 endpoints)
 # Unit and integration tests (no network, temp stores)
 python -m pytest tests/ -q --tb=short
 python -m unittest discover -s tests -t . -p 'test_*.py'
+
+# Phase 1 market-data layer tests only
+python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short
 
 # Start the live dashboard on http://127.0.0.1:8765/
 python run.py run
@@ -93,6 +97,7 @@ Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `
 9. **Simulated data is never evidence.** It exists only for UI demonstration.
 10. **Archives are local files.** Generated archive trees under `data/daily/` and `data/simulated/daily/` are gitignored local evidence and are never auto-deleted; copy them explicitly to restore history on another machine (see `specifications/daily-research-archive.md`). Docker simulated persistence and image exclusion are verified; valid live observation capture inside Docker remains unverified because container TLS handshakes to Gold-API timed out on 2026-12-26.
 11. **Historical research outputs are legacy/unvalidated.** `gold-history-analysis/out/*` predates the corrected effective-observation timing semantics. The original CSV is absent, so nothing was recomputed; do not treat those historical results as validated under the corrected timing.
+12. **Charting workspace: Phase 1 data layer only.** The owner approved the corrected design and authorized Phase 1 — Data Layer ONLY. The market status/candles endpoints exist, but there is no chart UI, chart library, indicators, drawings, workspace persistence, exhaustion ring or GSI scoring change; Phases 2–6 are not approved and not started. Candles are sample-derived from ~30 s last-price snapshots (no volume, no exchange OHLC) and `low_coverage`/display quality labels are not implemented. Step 0A remains pending owner review and not approved. See `specifications/charting-workspace.md` §20 and `reports/2026-12-26-charting-workspace-phase1-data-layer.md`.
 
 ## Zip contents
 

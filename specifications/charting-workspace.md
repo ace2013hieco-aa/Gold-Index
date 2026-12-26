@@ -1,12 +1,12 @@
 # Integrated Candlestick Charting Workspace — Technical Design Proposal
 
-**Status:** Design proposal only. **NOT approved. NOT started.** Step 0A remains pending owner review.
+**Status:** Corrected design approved by the owner; **Phase 1 — Data Layer ONLY implemented and verified (2026-12-26)**. **Phases 2–6 are NOT approved and NOT started.** Step 0A remains pending owner review and is NOT approved.
 **Date:** 2026-12-26
-**Revision:** 2026-12-26 audit correction (applied on top of design commit `4b60240`; corrected against the local live store at cutoff `2026-12-25T15:04:21.576181Z`).
-**Scope:** Owner-requested future dashboard capability: an interactive XAUUSD candlestick workspace integrated with the existing Gold Sentiment Index (GSI).
-**Non-scope:** No implementation in this document. No GSI model, weight, factor, normalization or production-scoring change. No new market-data source. No cTrader connection, broker credentials, OAuth, paid feed or trading/execution feature. No change to historical research results. No chart workspace, Phase 1 or future phase has been started or approved by this correction.
+**Revision:** 2026-12-26 audit correction, then 2026-12-26 Phase 1 data-layer implementation (§20; implementation commit `d739e9f3c8b8d3b69820049864286eb06f383358` on baseline `41e76d66f85e17b106b1c17ac06ac9680caddbd1`).
+**Scope:** Owner-requested dashboard capability: an interactive XAUUSD candlestick workspace integrated with the existing Gold Sentiment Index (GSI). Only the Phase 1 data layer described in §20 is implemented.
+**Non-scope:** No chart UI or chart library, no indicators, no drawing tools, no workspace persistence, no exhaustion ring/classifier, no five-timeframe summary or GSI panel UI. No GSI model, weight, factor, normalization or production-scoring change. No new market-data source. No cTrader connection, broker credentials, OAuth, paid feed or trading/execution feature. No change to historical research results. No Phase 2–6 work has been started or approved.
 
-This document was written against repository `main` at `46cccf3` (which contains the prior Step 0A prototype at `8387acd` plus the committed `gold-step0a-research/` NO-GO research package) and was initially delivered as the design commit `4b60240e5954a9b8a7b95120014a8d56c9e81951`. This revision applies the 2026-12-26 audit corrections recorded in `reports/2026-12-26-charting-workspace-design-audit-corrections.md` on top of that design commit. The task brief's verified commit `46cccf3581b9ad9a7866350f8f96f398d913b6fb` is the remote base of this work; the local checkout was initially one commit behind and was rebased before delivery. Code findings below were inspected on `8387acd`; `46cccf3` only adds `gold-step0a-research/`.
+This document was written against repository `main` at `46cccf3` (which contains the prior Step 0A prototype at `8387acd` plus the committed `gold-step0a-research/` NO-GO research package) and was initially delivered as the design commit `4b60240e5954a9b8a7b95120014a8d56c9e81951`. The 2026-12-26 audit corrections are recorded in `reports/2026-12-26-charting-workspace-design-audit-corrections.md`; the LIVE/SIMULATED inventory correction is in `reports/2026-12-26-charting-workspace-live-inventory-mode-isolation-correction.md`. On 2026-12-26 the owner approved the corrected design and authorized **Phase 1 — Data Layer ONLY**; the grounded implementation is recorded in §20 and `reports/2026-12-26-charting-workspace-phase1-data-layer.md`. Design findings below that were inspected on `8387acd` remain accurate for the unchanged GSI pipeline; `46cccf3` only adds `gold-step0a-research/`.
 
 ---
 
@@ -211,7 +211,7 @@ Consequences:
 4. **Provider timestamp nuance:** `updatedAt` has one-second resolution and can repeat when the upstream price has not changed. Bucket assignment, gaps and coverage use the existing engine convention `cycle_completed_at` (when the observation became available to this system), so chart candles stay causally consistent with GSI snapshots and outcomes (the same effective-availability rule corrected in Step 0A audit MAJOR 7). The provider `updatedAt` is preserved as source metadata, validated for staleness/future skew and used only for exact-timestamp deduplication (§3.1); it is never the availability timestamp.
 5. **Gaps and failures:** failed, missing, invalid, future-dated or stale samples are excluded from OHLC and disclosed in aggregate quality/rejection metadata. A bucket with missing samples gets no invented data. Empty buckets are returned as gaps, and low-coverage buckets are flagged. Repeated polling of an unchanged source timestamp is deduplicated and cannot inflate coverage or sample counts.
 
-### 3.1 Proposed derivation, admission and quality rules (design, not implemented)
+### 3.1 Proposed derivation, admission and quality rules (implemented in Phase 1; see §20)
 
 **Input admission (normative):**
 
@@ -257,6 +257,8 @@ Quality flags/fields per candle (quality metadata is separate from OHLC inputs):
 | `simulated` | Candle built from the isolated simulated store. |
 
 Recommended quality labels (owner to confirm): `QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`. The UI badge must always state `SAMPLE-DERIVED OHLC — last-price snapshots, not exchange OHLC` (or equivalent), plus source, last update time, unique sample count/coverage and freshness. Stale/rejected samples are disclosed as source-quality metadata and are never OHLC inputs.
+
+**Phase 1 implementation note (2026-12-26):** the admission, deduplication, UTC bucketing, coverage, forming/completed and gap rules above are implemented in `gsi/marketdata/` (§20). Only non-hiding factual flags are emitted (`forming`, `incomplete`, `single_sample`, `sampling_gap` using the existing 120 s `max_gap_seconds` convention). The `low_coverage` coverage-fraction threshold and the display quality labels (`QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`) are **not implemented**; they remain owner decisions for a later phase. No candle is hidden or dropped based on a coverage threshold.
 
 ### 3.2 How 4-hour and daily history accumulate
 
@@ -400,6 +402,8 @@ Data-boundary rules:
 | Frontend workspace store | `web/workspace.js` | Versioned persistence, validation, migration, corruption recovery, export/import |
 | GSI panel + gauge ring | `web/app.js` (extend) | History panel under chart (downsampled global GSI display, not timeframe-specific calculation), five-timeframe summary (same stored reading with model identity/timestamp/horizons), outer gauge ring + legend |
 | Vendored chart library | `web/vendor/lightweight-charts/` | Pinned standalone bundle + LICENSE + NOTICE + hash record |
+
+**Phase 1 status (2026-12-26):** `gsi/marketdata/base.py`, `gsi/marketdata/candles.py`, `gsi/marketdata/gold_api.py` and `gsi/chart_api.py` are implemented; `gsi/server.py` is extended with only the two read-only market routes. Not created: `gsi/marketdata/ctrader.py` (placeholder only), `gsi/indicators.py`, `gsi/exhaustion.py`, `web/chart/*`, `web/workspace.js`, `web/vendor/*`. Phases 2–6 are not approved or started (§20).
 
 Server-side candle/indicator/exhaustion computation is recommended because the project has a Python test suite and no JavaScript test runner; the pure functions become testable with existing pytest infrastructure. The browser stays a renderer plus interaction/state layer. Trade-off: each indicator parameter change makes a small local GET instead of an instant client recompute; acceptable for a local single-user server (see §12).
 
@@ -900,20 +904,22 @@ If the owner later wants genuinely timeframe-specific GSI models rather than a d
 | Phase | Deliverable | Key outputs | Exit gate |
 |---|---|---|---|
 | **0 (this task)** | Design proposal | `specifications/charting-workspace.md`, ROADMAP entry, dated report | Independent adversarial audit + owner approval of design and §16 decisions |
-| **Phase 1** | Data layer | Provider interface, Gold-API snapshot adapter over `raw_cycles`, candle builder, read-only `/api/market/status` and `/api/market/candles`, provenance/freshness/quality payloads, unit tests | API contract tests pass; no scoring files changed; owner reviews sample responses |
+| **Phase 1** | Data layer — **implemented 2026-12-26** (owner-authorized Phase 1 ONLY; see §20) | Provider interface, Gold-API snapshot adapter over `raw_cycles`, candle builder, read-only `/api/market/status` and `/api/market/candles`, provenance/freshness/quality payloads, unit tests | API contract tests pass; no scoring files changed; owner reviews sample responses |
 | **Phase 2** | Candlestick workspace UI | Vendored pinned chart library (licence/attribution verified), five timeframes, live updates at existing cadence, zoom/pan/crosshair, price/time inspection, source/freshness/quality labels | Browser checks and screenshots; CSP clean |
 | **Phase 3** | Indicators | Pure-Python indicator engine, read-only `/api/indicators`, UI add/configure/remove per timeframe, overlays and separate panes, golden-vector tests | Indicator tests pass; defaults documented as non-recommendations |
 | **Phase 4** | Drawings + persistence | Four drawing tools, canonical time/price model, cross-timeframe rendering, versioned browser workspace store with corruption/migration handling, export/import | Reload/restart persistence and cross-timeframe browser checks |
 | **Phase 5** | GSI integration | Outer exhaustion ring + legend with owner-approved classifier/thresholds (or explicit not-configured state), GSI history panel below the chart following timeframe, five-timeframe summary strip | Independence tests pass; legend covers every colour; no aggregate number |
 | **Phase 6** | Hardening & delivery | Performance measurement, accessibility, docs/README/spec updates, browser QA, dated report | Independent adversarial audit before milestone acceptance |
 
-Each phase ships with tests, updated docs, a dated report, no changes to production GSI scoring, and no new data sources. No phase may start until Phase 0 is approved in writing.
+Each phase ships with tests, updated docs, a dated report, no changes to production GSI scoring, and no new data sources. Phase 0 design approval and written authorization for Phase 1 were given by the owner on 2026-12-26; **Phase 1 is implemented, and Phases 2–6 are NOT approved and NOT started.** No further phase may start without a separate written authorization.
 
 ---
 
 ## 16. Explicit decisions requiring owner approval
 
-1. **Design approval and permission to start Phase 1.** This document is a proposal only.
+**Status note (2026-12-26):** the owner approved the corrected design and gave written authorization for **Phase 1 — Data Layer ONLY** (item 1 and item 10 in part; Phase 1 is implemented in §20). Items 2–9 remain open owner decisions for later phases; **Phase 2–6 are not approved or started**. This approval does not approve Step 0A, Step 0B or GSI v1.0.
+
+1. **Design approval and permission to start Phase 1.** Satisfied for Phase 1 only: corrected design approved and Phase 1 authorized 2026-12-26.
 2. **Chart library choice:** vendored TradingView Lightweight Charts v5 (Apache-2.0 + required attribution notice/link) with our own indicator and drawing layers — or prefer KLineChart (built-in indicators/overlays), or stay dependency-free with custom Canvas. This decides whether a third-party file enters `web/vendor/`.
 3. **Exhaustion classifier and thresholds:** the method and numeric cut points for OVERBOUGHT / NEUTRAL / OVERSOLD are not approved. Owner must approve a classifier (price-only, independent of GSI) and thresholds, or explicitly accept an unconfigured ring until then. Legacy 0–40/score-42 values must not be used.
 4. **Candle semantics and admission:** confirm UTC bucket boundaries, observation/availability time = `cycle_completed_at`, sample-derived OHLC labels, `volume: null`, `gold_usd`-only input with explicit USD/XAU payload validation, duplicate-`updatedAt` handling, source-age/future-skew limits (canonical 90 s / 5 s or stricter), and the quality-flag thresholds (low-coverage fraction, sampling-gap limit, minimum samples for a usable candle).
@@ -1011,3 +1017,63 @@ These are the primary public sources used for the provider and library claims ab
 |---|---|---|
 | T1 | [Product page](https://www.tradingview.com/advanced-charts/) · [Documentation](https://www.tradingview.com/charting-library-docs/) | Proprietary product and official distribution channel |
 | T2 | [Quick start](https://www.tradingview.com/charting-library-docs/latest/quick-start) | Library is not redistributable and is prohibited from use in public repositories; free-offering/agreement restrictions apply |
+
+---
+
+## 20. Phase 1 implementation record (2026-12-26)
+
+**Status:** Owner approved the corrected design and authorized **Phase 1 — Data Layer ONLY**. Phase 1 is implemented, tested and pushed (implementation commit `d739e9f3c8b8d3b69820049864286eb06f383358` on baseline `41e76d66f85e17b106b1c17ac06ac9680caddbd1`). **Phases 2–6 remain NOT approved and NOT started.** Step 0A remains pending owner review and is NOT approved. The dated report is `reports/2026-12-26-charting-workspace-phase1-data-layer.md`.
+
+### 20.1 Implemented files
+
+| File | Role | Status |
+|---|---|---|
+| `gsi/marketdata/base.py` | `MarketDataProvider` interface, error types, schema version constants | Implemented |
+| `gsi/marketdata/candles.py` | Pure admission, rejection/deduplication, UTC bucket aggregation, quality and gap metadata | Implemented |
+| `gsi/marketdata/gold_api.py` | `GoldApiSnapshotProvider`: read-only SQLite `raw_cycles` access, stored `meta.mode` enforcement, status and candle payloads | Implemented |
+| `gsi/marketdata/__init__.py` | Package exports | Implemented |
+| `gsi/chart_api.py` | Strict query validation and payload builders for the two endpoints | Implemented |
+| `gsi/server.py` | Adds `GET`/`HEAD /api/market/status` and `GET`/`HEAD /api/market/candles`; `AppContext.market_provider()`; config-derived freshness limit. Existing routes, static whitelist, CSP, security headers and method policy unchanged | Extended |
+| `tests/test_marketdata.py` | Input admission, aggregation, storage/mode-isolation and provider tests (pytest) | Implemented |
+| `tests/test_chart_api.py` | HTTP tests for status, candles, errors, HEAD, methods, stale/unavailable/simulated and mode rejection (unittest) | Implemented |
+
+Not created or changed: `gsi/marketdata/ctrader.py` (not created), `gsi/indicators.py`, `gsi/exhaustion.py`, frontend modules, vendored chart libraries, `web/`, `configs/`, engine, collector, `gsi/db.py` schema, historical research package, runtime databases. No new data source, network call, polling change or trading code exists.
+
+### 20.2 API contract (read-only; Phase 1)
+
+**`GET`/`HEAD /api/market/status`** — no parameters; any query parameter returns JSON 400. The payload includes schema version, `ok`, `generated_at_utc`, `cutoff_utc`, `symbol` (`XAUUSD`), provider/source identity (endpoint key `gold_usd`, endpoint URL, expected symbol/currency, `bar_basis: periodic_last_price_snapshots`, `source_class: sample-derived`, `is_exchange_ohlc: false`), `capabilities`, `volume_supported: false`, `disclosure`, `data_mode` (`LIVE`/`SIMULATED`), `simulated`, `price_included: false`, `storage` (`read_only: true`, `sqlite_uri_mode: "ro"`, `query_only: true`, `stored_mode`, required stored mode, `mode_source: "meta.mode"`), `data_state` (`AVAILABLE` / `NO_VALID_OBSERVATIONS` / `UNAVAILABLE`), `freshness` (`state`: `LIVE`/`STALE`/`UNAVAILABLE`, age and limit seconds), `connection` (`CONNECTED`/`STALE`/`UNAVAILABLE`, last attempt/success, trailing rejected cycles, last error), `observations` (cycles considered, excluded after cutoff, accepted unique, rejected total, rejection reasons, trailing rejections, observation-time field `cycle_completed_at`, source-timestamp field `updatedAt`, dedupe rule, limits), `latest_observation` (timestamps and source age only), and `warnings`. No raw price is included.
+
+**`GET`/`HEAD /api/market/candles`** — query parameters:
+
+- `timeframe` (required): exactly one of `5m`, `15m`, `1h`, `4h`, `1D`. Tick formats and all other timeframes are rejected with JSON 400.
+- `from`, `to` (optional): timezone-aware ISO-8601 timestamps. Filter by bucket start: `from <= bucket_start < to`. Naive timestamps, invalid timestamps and `from > to` return JSON 400.
+- `limit` (optional): integer 1–10,000; default 2,000. When more observed buckets match, the most recent `limit` observed buckets are returned and `truncated` is `true`.
+
+Unknown or repeated query parameters return JSON 400. The payload includes schema version, `ok`, `generated_at_utc`, `cutoff_utc`, `symbol`, `timeframe`, `interval_seconds`, provider/source metadata, `bar_basis`, `source_class`, `is_exchange_ohlc: false`, `volume_supported: false`, `disclosure`, `data_mode`, `simulated`, `request` (`timeframe`, `from_utc`, `to_utc`, `limit`), `storage`, `state` (`AVAILABLE` / `NO_DATA_IN_RANGE` / `NO_VALID_OBSERVATIONS` / `UNAVAILABLE`), `range`, `candles` (closed buckets ascending), `forming_candle` (current bucket or `null`, never in `candles`), `gaps` (`start_utc`, `end_utc`, `buckets_missing`, `timeframe`), `truncated`, `total_observed_buckets_in_range`, `quality_summary`, `observations`, `freshness`, and `warnings`.
+
+Each candle contains: `symbol`, `timeframe`, `bucket_start_utc`, `bucket_end_utc`, `open`, `high`, `low`, `close`, `volume: null`, `sample_count`/`unique_valid_samples`, `occupied_slots`, `nominal_samples`, `coverage_ratio`, `bar_basis`, `source_class`, `is_exchange_ohlc: false`, `is_closed`, `is_complete`, `is_forming`, `source_id`, `provenance`, and `quality` (`flags`, sample/occupied/nominal/missing counts, coverage, sample-to-nominal ratio, internal/start/end gaps, first/last observation availability times, first/last source times, rejected/stale/duplicate/endpoint-failure/other rejection counts).
+
+Storage/mode failures (missing/malformed `meta.mode`, mode mismatch, missing `raw_cycles`, unreadable database) return JSON 503 with `error_code: MARKET_DATA_STORAGE_REJECTED`; missing database or empty store returns 200 with explicit `UNAVAILABLE` state and warnings. Other HTTP methods on both routes return the existing JSON 405 with `Allow: GET, HEAD`. Existing static/CSP/security headers are unchanged; both routes use `Cache-Control: no-store`.
+
+### 20.3 Data-quality behaviour implemented vs deferred
+
+Implemented exactly as §3.1: `gold_usd` only; explicit `ok`/payload/symbol/currency/price/`updatedAt` validation; timezone-aware `updatedAt` required (naive rejected); future > 5 s and stale > 90 s rejected (limit taken as the stricter positive `quality.max_source_age_seconds` across active configs; canonical value currently 90 s); exact-`updatedAt` deduplication keeping earliest `(cycle_completed_at, id)`; `cycle_completed_at` as availability time and UTC bucket assignment; causal exclusion of cycles after the cutoff; rejection reason codes; gaps with `buckets_missing`; forming candle never complete; non-hiding quality flags `forming`, `incomplete`, `single_sample`, `sampling_gap` (existing 120 s `max_gap_seconds` convention); `coverage_ratio = occupied 30 s slots / nominal samples`; no interpolation/forward-fill/volume fabrication. Rejected observations never enter OHLC, sample counts or coverage; they appear only in diagnostics.
+
+Deferred (owner decisions still open; proposal only, not implemented): `low_coverage` coverage-fraction threshold, display quality labels (`QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`), any UI rule for low-quality candles, and cached layer/performance tuning.
+
+### 20.4 Verification evidence
+
+- `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` → **117 passed, 32 subtests passed**.
+- `python -m pytest tests/ -q --tb=short` → **370 passed, 120 subtests passed** (baseline before Phase 1: 253 passed, 88 subtests passed).
+- `python -m unittest discover -s tests -t . -p "test_*.py"` → **Ran 187 tests, OK** (baseline: 174).
+- `git diff --check` clean; scope check: only the 8 Phase 1 code/test files changed in the implementation commit; documentation, ROADMAP and report in the follow-up documentation commit.
+- Read-only smoke against the local gitignored `runtime/live.sqlite3`: SHA-256 and directory entries unchanged after `status` and `candles` calls; 3,882 unique accepted observations, 18 rejected cycles, status `AVAILABLE`/`STALE` at the current clock, 3 closed incomplete 1D candles with **0 complete**.
+- No test or tool uses the real network; no runtime database is committed.
+
+### 20.5 Known limitations and scope boundary
+
+- Candles are sample-derived from ~30 s last-price snapshots; they are not exchange/broker OHLC and have no volume, bid/ask or tick data.
+- Accumulated history is short: at the last reconciled cutoff there were 0 genuinely complete UTC daily candles and 1 complete 4h bucket. Indicators that need closed bars are Phase 3 and not started.
+- When stored data stops before the request cutoff, missing buckets up to the cutoff bucket are reported in `gaps`; the forming candle is `null` if the cutoff bucket has no observations.
+- Simulated mode is supported only through the isolated simulated store with `meta.mode == "SIMULATED"` and explicit `SIMULATED` labels; a live provider rejects it and vice versa.
+- **Phase 1 does not authorize Phase 2 or any later phase.** No chart UI/library, indicators, drawings, workspace persistence, exhaustion ring/classifier, GSI scoring/model change, new data source, collector cadence change, cTrader/broker connection, credentials/OAuth, paid/keyed endpoint or trading code exists. Step 0A remains pending owner review and is NOT approved.
