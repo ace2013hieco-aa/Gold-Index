@@ -316,7 +316,7 @@ File exports (`python run.py export [--simulated]`) write eight files into `expo
 ## 13. Honest limitations
 
 - Step 0A feasibility prototype only; not GSI v1.0 and not approved for any production or advisory use.
-- Live intraday history begins only at the start of this run; no pre-run minute history was seeded (Gold-API history requires a key/premium tier, which was not purchased or bypassed).
+- Live intraday history begins only at the start of this run; no pre-run minute history was seeded (Gold-API `/history` and `/ohlc` require an API key — the free plan includes 10 requests/hour shared between them and Premium is unlimited — and no key was requested or bypassed; see `https://gold-api.com/faqs` and `https://gold-api.com/pricing`, accessed 2026-12-26).
 - Sample sizes are tiny, single-session and serially dependent; evidence is exploratory with no statistical power claims.
 - Gold-API is an aggregator with ~30 s updates and unnamed upstream providers; it is not exchange-level or consolidated-tape data.
 - Factor set is provisional and missing order flow, live yields and safe-haven inputs.

@@ -24,7 +24,7 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, **Historical research archive**, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Permanent daily archive:** automatic UTC day folders `data/daily/YYYY-MM-DD/` (live) and `data/simulated/daily/YYYY-MM-DD/` (simulated), each with raw data, factor observations, GSI snapshots, forward outcomes, source health, frozen configuration, manifest and SHA-256 checksums; lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; audited revisions; deterministic regeneration from SQLite.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`; per-day archive exports (CSV/JSON/ZIP).
-- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 199 pytest tests (plus 88 subtests; 174 unittest cases), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
+- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 228 pytest tests (plus 88 subtests; 174 unittest cases), read-only aggregate live-inventory helper (`tools/live_inventory.py`, 29 tests), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -61,7 +61,7 @@ Options: `--port 8770`, `--host 127.0.0.1` (default bind is loopback only), `--n
 
 - `run.py run` creates `runtime/live.sqlite3` if missing, warms the read cache, starts the background collector and serves the dashboard.
 - The **first 150 cycles (~75 minutes)** are warm-up: every score is suppressed until each subfeature has 30 strictly prior valid samples across all sessions. The baseline rolls continuously across session boundaries, so session changes do not reset warm-up. The dashboard shows explicit warm-up/staleness/quality explanations rather than inventing a score.
-- Live history is **accumulated by polling only**. Disclosed history from Gold-API.com is key/premium-gated and is not used.
+- Live history is **accumulated by polling only**. Gold-API `/history` and `/ohlc` require an API key (free plan: 10 requests/hour shared between them; Premium: unlimited history/OHLC and aggregations), and the project avoids key-gated endpoints unless separately authorized; key-gated history is not used.
 - Closing the terminal stops both server and collector. Re-running resumes from the accumulated store.
 
 ### Simulated demo (explicit opt-in)
@@ -203,6 +203,23 @@ python tools/verify_archive.py data/sample/daily/2026-12-23
 
 Storage details, record IDs, finalization rules, API routes and **restore/access steps on another machine** are in [`specifications/daily-research-archive.md`](specifications/daily-research-archive.md). Historical dashboard controls and comparison rules are in [`specifications/historical-dashboard.md`](specifications/historical-dashboard.md). Generated live/simulated archive trees are local research evidence and are gitignored; the committed sample is under `data/sample/`.
 
+### Read-only live inventory (aggregate metadata)
+
+`tools/live_inventory.py` is a read-only, stdlib-only inventory helper for the local live store. It opens SQLite with `mode=ro` and `PRAGMA query_only=ON`, never creates or writes a database, and prints **aggregate metadata only — never raw prices**. It groups **admitted unique `gold_usd` observations** (`symbol == "XAU"`, `currency == "USD"`, finite positive price, valid `updatedAt` within the canonical future-skew/staleness bounds, deduplicated by exact source timestamp, bucketed by `cycle_completed_at`) into real UTC buckets, reports occupied 30-second slot coverage, complete vs partial/forming buckets, gap bins, source age and estimated usable-data time. A bucket is complete only when closed at the cutoff and all nominal 30-second slots are occupied; there are no forward-fill or interpolation claims.
+
+```sh
+# Reconciled live inventory at the reported cutoff (aggregate figures only)
+python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z
+
+# JSON output with details for selected timeframes (quote the comma list in PowerShell)
+python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z --details "4h,1D" --json
+
+# New inventory tests
+python -m pytest tests/test_live_inventory.py -q --tb=short
+```
+
+Optional flags: `--max-source-age` (default 90 s), `--gap-threshold` (default 120 s), `--usable-threshold` (default 120 s), `--details "none"` or a quoted comma list (default `1D`). If `runtime/live.sqlite3` is absent, the tool exits 2 with an explicit message and computes nothing — measured-history figures must not be replaced with simulated/demo data. Definitions and the reconciled evidence are in [`specifications/charting-workspace.md`](specifications/charting-workspace.md) §§2.6, 4 and [`reports/2026-12-26-charting-workspace-design-audit-corrections.md`](reports/2026-12-26-charting-workspace-design-audit-corrections.md).
+
 ---
 
 ## Configuration & versioning
@@ -217,7 +234,7 @@ Configs carry weights, direction, subfeature windows/weights/scale floors/sanity
 ## Tests, browser QA and screenshots
 
 ```sh
-# 199 pytest tests + 88 subtests (temp stores only; no network required)
+# 228 pytest tests + 88 subtests (temp stores only; no network required)
 python -m pytest tests/ -q --tb=short
 # Equivalent stdlib runner: 174 unittest test cases
 python -m unittest discover -s tests -t . -p 'test_*.py'
@@ -339,8 +356,8 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     199 pytest tests (plus 88 subtests; 174 unittest cases)
-├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, cdp_client.py
+├─ tests/                     228 pytest tests (plus 88 subtests; 174 unittest cases)
+├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, live_inventory.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md
 ├─ data-sources/              source-register.md
 ├─ reports/                   dated feasibility report, daily archive report and live evidence markdown
@@ -361,7 +378,7 @@ HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, 
 1. **Exploratory only.** Evidence is a short, non-independent, overlapping 30-second sample from one accumulation window. No significance tests, predictive claims or skill validation are made. Nothing here approves GSI v1.0 or advances beyond Step 0A.
 2. **Not a probability.** The 0–100 scale is directional sentiment; `50` is neutral. It is not a forecast, confidence score, expected return or trade signal.
 3. **Source quality.** Gold-API.com is an aggregator of unnamed upstream providers with ~30-second updates, not exchange-level data or COMEX order flow. Timestamp skew/staleness gates mitigate but do not eliminate source risk.
-4. **No intraday warm-start history.** Historical minute data is gated; live scores exist only after accumulated warm-up (~75 minutes of 30-second cycles to form 60-minute returns and 30 prior baseline samples; baselines roll continuously across sessions and do not reset at session boundaries).
+4. **No intraday warm-start history.** Gold-API `/history` and `/ohlc` require an API key; the free plan includes 10 requests/hour shared between them and Premium offers unlimited history/OHLC, but the project avoids key-gated/paid endpoints. Live scores exist only after accumulated warm-up (~75 minutes of 30-second cycles to form 60-minute returns and 30 prior baseline samples; baselines roll continuously across sessions and do not reset at session boundaries).
 5. **Composite is provisional.** Order flow, live Treasury yields and live safe-haven/vol signals are excluded due to lack of verified free sources; the three active factors are not a final factor set. Synthetic USD basket is not official ICE DXY.
 6. **Context gaps.** BLS CPI/NFP calendar is unavailable (HTTP 403, not bypassed). Treasury/Frankfurter data are daily context and never enter the live score. Sessions are coarse, DST-aware time buckets, not an exchange holiday calendar.
 7. **Outcome gaps are real.** A missing tick inside the 90-second tolerance yields `UNRESOLVED`; gaps are not filled or interpolated. Pending outcomes remain pending until the target has passed.

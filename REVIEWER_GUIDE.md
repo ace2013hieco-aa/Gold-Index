@@ -23,8 +23,9 @@ Runtime needs only Python 3.12 standard library, SQLite and a browser. No pip in
 | `gsi/archive.py` | Permanent daily archive: UTC day folders (`data/daily/`, `data/simulated/daily/`), lifecycle, checksums, revisions/audit, verification, regeneration, read-only day access and matched comparisons. |
 | `configs/*.json` | Versioned model parameters (weights, gates, smoothing, horizons). Config hash is tracked. |
 | `web/index.html`, `web/app.js`, `web/styles.css` | Vanilla JS dashboard. `app.js` holds the chart, interaction and tooltip code. |
-| `tests/` | 199 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
+| `tests/` | 228 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
 | `tools/ui_smoke.py`, `tools/ui_chart_check.py`, `tools/ui_archive_check.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke, chart and historical-archive checks, screenshot capture. |
+| `tools/live_inventory.py` | Read-only, aggregate-only live-store inventory (SQLite `mode=ro`, no raw prices, no writes/DB creation); 29 tests in `tests/test_live_inventory.py`; usage in README and `specifications/charting-workspace.md` §4. |
 | `tools/verify_archive.py` | Verifies any archive folder, including the committed sample `data/sample/daily/2026-12-23/`. |
 | `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, dated reports, roadmap, source register. |
 | `exports/`, `screenshots/`, `data/sample/` | Generated CSV/JSON exports, dashboard and archive captures, verified SIMULATED sample archive. |
@@ -71,6 +72,9 @@ python tools/ui_archive_check.py http://127.0.0.1:8770/ sim runtime/screens
 
 # Verify a daily archive folder (sample included)
 python tools/verify_archive.py data/sample/daily/2026-12-23
+
+# Optional read-only aggregate live-store inventory (no raw prices; no writes)
+python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z --details "4h,1D"
 ```
 
 Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `run.py run`.
@@ -80,7 +84,7 @@ Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `
 1. **Exploratory only, Step 0A unapproved.** Step 0A is pending owner review and not approved. Evidence is a short overlapping 30-second sample from one window. No significance tests or skill claims. See `reports/2026-12-26-step0a-audit-corrections.md` for the current verification status.
 2. **Not a probability or signal.** 0–100 is directional sentiment; 50 is neutral.
 3. **Source quality.** Gold-API.com is an aggregator (~30 s updates), not exchange data. Staleness and skew gates reduce risk but do not remove it.
-4. **No warm-start history.** Live scores start after ~75 minutes of warm-up (150 cycles). History exists only from polling; paid history is not used.
+4. **No warm-start history.** Live scores start after ~75 minutes of warm-up (150 cycles). History exists only from polling; key-gated history (free tier 10 requests/hour shared between history and OHLC; Premium unlimited) is not used.
 5. **Composite is provisional.** Order flow, live Treasury yields and safe-haven signals are excluded (no verified free source). The synthetic USD basket is not DXY.
 6. **Context gaps.** BLS CPI/NFP calendar is unavailable (HTTP 403, not bypassed). Treasury/Frankfurter data are daily context only and never enter the live score. Sessions are time buckets, not a holiday calendar.
 7. **Outcome gaps.** A missing tick in the 90-second tolerance gives `UNRESOLVED`; gaps are not filled.

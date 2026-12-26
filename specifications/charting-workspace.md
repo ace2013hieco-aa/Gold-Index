@@ -2,10 +2,11 @@
 
 **Status:** Design proposal only. **NOT approved. NOT started.** Step 0A remains pending owner review.
 **Date:** 2026-12-26
+**Revision:** 2026-12-26 audit correction (applied on top of design commit `4b60240`; corrected against the local live store at cutoff `2026-12-25T15:04:21.576181Z`).
 **Scope:** Owner-requested future dashboard capability: an interactive XAUUSD candlestick workspace integrated with the existing Gold Sentiment Index (GSI).
-**Non-scope:** No implementation in this document. No GSI model, weight, factor, normalization or production-scoring change. No new market-data source. No cTrader connection, broker credentials, OAuth, paid feed or trading/execution feature. No change to historical research results.
+**Non-scope:** No implementation in this document. No GSI model, weight, factor, normalization or production-scoring change. No new market-data source. No cTrader connection, broker credentials, OAuth, paid feed or trading/execution feature. No change to historical research results. No chart workspace, Phase 1 or future phase has been started or approved by this correction.
 
-This document is written against repository `main` at `46cccf3` (which contains the prior Step 0A prototype at `8387acd` plus the committed `gold-step0a-research/` NO-GO research package). The task brief's verified commit `46cccf3581b9ad9a7866350f8f96f398d913b6fb` is the remote base of this work; the local checkout was initially one commit behind and was rebased before delivery. Code findings below were inspected on `8387acd`; `46cccf3` only adds `gold-step0a-research/`.
+This document was written against repository `main` at `46cccf3` (which contains the prior Step 0A prototype at `8387acd` plus the committed `gold-step0a-research/` NO-GO research package) and was initially delivered as the design commit `4b60240e5954a9b8a7b95120014a8d56c9e81951`. This revision applies the 2026-12-26 audit corrections recorded in `reports/2026-12-26-charting-workspace-design-audit-corrections.md` on top of that design commit. The task brief's verified commit `46cccf3581b9ad9a7866350f8f96f398d913b6fb` is the remote base of this work; the local checkout was initially one commit behind and was rebased before delivery. Code findings below were inspected on `8387acd`; `46cccf3` only adds `gold-step0a-research/`.
 
 ---
 
@@ -88,14 +89,14 @@ Automatically save and restore at least: drawings, drawing coordinates and style
 
 ### 1.7 GSI history panel
 
-- A historical GSI chart in a separate panel **directly beneath** the candlestick chart.
-- It follows the currently selected candlestick timeframe.
-- A compact sentiment summary shows all five timeframes (`5m`, `15m`, `1h`, `4h`, `1D`) separately.
-- No blending of all timeframe readings into one aggregate number.
+- A historical **GSI display** panel in a separate panel **directly beneath** the candlestick chart.
+- It follows the currently selected candlestick timeframe by downsampling stored global-GSI observations onto that display bucket grid; it is **not** a separate timeframe-specific GSI calculation.
+- A compact summary strip shows all five chart timeframe labels (`5m`, `15m`, `1h`, `4h`, `1D`) separately, each clearly labelled with the underlying model identity, original observation timestamp and calculation horizons (§11.3). These are views of the same stored global GSI observation, not five independently calculated sentiment models.
+- No blending of the five displayed entries into one aggregate number.
 
 ### 1.8 Multi-timeframe interpretation
 
-The workspace helps the owner judge whether a short-term bearish move is a real regime change or a pullback inside a bullish market. The normal analysis set is `5m`, `15m`, `1h`, `4h`, with `1D` for context. No fixed hierarchy (higher timeframe always overriding lower) may be imposed. The workspace must make timeframe direction, disagreement, transitions and price structure visible. Price structure comes from the chart; directional context comes from the GSI; interpretation and trading decisions stay with the owner.
+The workspace helps the owner judge whether a short-term bearish move is a real regime change or a pullback inside a bullish market. The normal analysis set is `5m`, `15m`, `1h`, `4h`, with `1D` for context. No fixed hierarchy (higher timeframe always overriding lower) may be imposed. The workspace must make timeframe direction, disagreement, transitions and price structure visible. Price structure comes from the chart; directional context comes from the GSI; interpretation and trading decisions stay with the owner. Genuinely timeframe-specific GSI models are a separate future methodology/research requirement (§11.5), not produced by this design.
 
 ---
 
@@ -115,15 +116,16 @@ The workspace helps the owner judge whether a short-term bearish move is a real 
 
 | Item | Finding |
 |---|---|
-| Provider | Gold-API.com, 8 no-key endpoints (`XAU`, `XAG`, and six `XAU/<CCY>` FX rates). |
-| Cadence | Poll at `:15` and `:45` UTC (30-second cadence), 8 sequential GETs spaced 0.25 s. |
+| Provider | Gold-API.com, 8 no-key endpoints (`XAU`, `XAG`, and six `XAU/<CCY>` FX rates). The future chart input is restricted to the stored `gold_usd` endpoint only: `GET https://api.gold-api.com/price/XAU`. |
+| Cadence | Poll at `:15` and `:45` UTC (30-second cadence), 8 sequential GETs spaced 0.25 s. Gold-API documents real-time `/price` as free with a 6 requests/second limit, prices updating every 30 s, and client caching for 30 s ([Gold-API docs](https://gold-api.com/docs), [Gold-API llms.txt](https://gold-api.com/llms.txt), accessed 2026-12-26; see §19). |
+| Chart input policy | Read only the `gold_usd` record from each stored cycle; validate its payload `symbol == "XAU"` and `currency == "USD"`, finite positive numeric `price`, `ok is true`, valid `updatedAt`, future-skew and source-age bounds (§3.1). Never substitute another endpoint (for example `cad_per_usd`) and never infer currency from the endpoint key. |
 | Storage | SQLite `raw_cycles` table stores each raw poll cycle (JSON payload, `received_at`, `completed_at`, `source`, dedupe key); `snapshots` stores per-model evaluations; `outcomes` stores forward outcomes; `meta` holds counters. |
 | Observation time | The engine uses `cycle_completed_at` as the observation time and keeps provider `updatedAt` as the source timestamp, with age/skew/future-timestamp quality gates. |
 | Mode isolation | Live `runtime/live.sqlite3` and simulated `runtime/simulated.sqlite3` are separate and label-guarded. |
 
-### 2.3 Actual Gold-API payload fields
+### 2.3 Actual Gold-API payload fields and currency identity
 
-A stored live cycle (`runtime/live.sqlite3`, latest at inspection) has endpoint payloads like:
+A stored live cycle inspected in `runtime/live.sqlite3` contains, under endpoint key **`cad_per_usd`** (`GET https://api.gold-api.com/price/XAU/CAD`), a payload like:
 
 ```json
 {
@@ -138,13 +140,16 @@ A stored live cycle (`runtime/live.sqlite3`, latest at inspection) has endpoint 
 }
 ```
 
-The payload contains a **single current price** and an update timestamp. It contains **no open/high/low, no volume, no bid/ask, no trade tape and no OHLC history**. Minute/hour OHLC history is key/premium gated and is not used (documented in `data-sources/source-register.md`).
+**Endpoint clarification:** the `"currency":"CAD"` example above is the **`cad_per_usd` FX cross-rate payload** from `/price/XAU/CAD`, one of the eight endpoints already collected for the synthetic USD basket. It is **not** chart input and must not be shown as an XAUUSD candle source. The future chart workspace reads only endpoint key **`gold_usd`**, which corresponds to `GET https://api.gold-api.com/price/XAU` (no currency suffix; the provider's default price currency is USD). Each `gold_usd` payload is validated to declare `"currency":"USD"` and `"symbol":"XAU"`; the chart must never choose `cad_per_usd` or any other endpoint instead, and must not infer payload currency from the endpoint key. This validation rule is normative for candle construction (§3.1, §6.2). The provider documents `/price/<SYMBOL>` as the real-time price endpoint, documents currency suffix endpoints (for example `/price/XAU/CAD`), and states that USD is the default currency when no currency suffix is given ([Gold-API docs](https://gold-api.com/docs), [Gold-API FAQs](https://gold-api.com/faqs), accessed 2026-12-26; see §19).
+
+The payload contains a **single current price** and an update timestamp. It contains **no open/high/low, no volume, no bid/ask, no trade tape and no OHLC history**. Gold-API's `/history` and `/ohlc` endpoints require an API key; its FAQ and pricing page document the free plan as 10 requests/hour shared between the price-history API and the OHLC endpoint, and Premium as unlimited history/OHLC requests and aggregations ([Gold-API FAQs](https://gold-api.com/faqs), [Gold-API pricing](https://gold-api.com/pricing), accessed 2026-12-26; see §19). The project does not send an API key, does not bypass the key requirement and does not call key-gated endpoints unless the owner separately authorizes them; history remains accumulated by polling only. Do not describe history/OHLC as exclusively paid: the free tier exists but is key-gated and rate-limited, and the project still avoids it.
 
 ### 2.4 API and update cadence
 
 - `gsi/server.py` is a `ThreadingHTTPServer` exposing read-only `GET`/`HEAD` routes only: `/api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, `/api/evidence`, `/api/export`, `/api/context`, `/api/sources`, `/api/config`, `/api/meta`, `/api/archive/dates`, `/api/archive/day`, `/api/archive/compare`, `/api/archive/export`. All other methods return JSON 405 with `Allow: GET, HEAD`.
 - All GET handlers are side-effect free: they do not fetch external data, write caches, resolve outcomes or commit state.
 - Data changes only when the collector or an explicit CLI write path runs (about every 30 seconds in live mode).
+- Provider cadence and access: Gold-API documentation says live `/price` updates every 30 seconds, timestamps are UTC, `updatedAt` on a live price is when that price was last fetched, `/price` is free with a 6 requests/second limit, and clients should cache `/price` for 30 seconds ([Gold-API docs](https://gold-api.com/docs), [Gold-API FAQs](https://gold-api.com/faqs), [Gold-API llms.txt](https://gold-api.com/llms.txt), accessed 2026-12-26). The existing collector polls 8 endpoints at `:15`/`:45` UTC with sequential requests spaced 0.25 s and sends no API key. Chart APIs are read-only and perform no provider polling. `/history` and `/ohlc` are key-gated and are not called ([Gold-API FAQs](https://gold-api.com/faqs), accessed 2026-12-26).
 
 ### 2.5 Content Security Policy and dependency constraints
 
@@ -161,20 +166,31 @@ Implications for a future chart library:
 - Browser persistence (`localStorage`/`IndexedDB`) is allowed by this CSP (no directive restricts it).
 - The library must not rely on `eval` or `new Function` (blocked by `script-src 'self'` without `'unsafe-eval'`). This must be verified at implementation time.
 
-### 2.6 Existing data volume (evidence for historical availability)
+### 2.6 Existing data volume (reconciled historical availability evidence)
 
-Measured from the local, gitignored `runtime/live.sqlite3` on 2026-12-26:
+Measured read-only from the local, gitignored `runtime/live.sqlite3` on 2026-12-26 using `python tools/live_inventory.py --cutoff 2026-12-25T15:04:21.576181Z` (aggregate metadata only; raw prices never printed; later cycles excluded; SQLite `mode=ro`):
 
-| Measure | Value |
+| Measure | Reconciled value |
 |---|---|
-| Raw poll cycles | 3,900 |
+| Raw poll cycles in scope | 3,900 |
 | First cycle (UTC) | 2026-12-23T17:12:13.919925Z |
-| Last cycle (UTC) | 2026-12-25T15:04:21.576181Z |
-| Cycles per UTC day | 2026-12-23: 816 · 2026-12-24: 1,949 · 2026-12-25: 1,135 |
-| Gaps > 120 s between cycles | 9 of 3,899 intervals |
+| Last cycle / reported cutoff (UTC) | 2026-12-25T15:04:21.576181Z |
+| Cycles after cutoff excluded | 0 |
+| Exact elapsed time | 165,127.656256 s = 45.868793 h = **1.9112 days** |
+| UTC calendar dates touched | **3** (2026-12-23, 2026-12-24, 2026-12-25) |
+| Cycles / unique accepted observations / rejected cycles per UTC day | 2026-12-23: 816 / 816 / 0; 2026-12-24: 1,949 / 1,944 / 5; 2026-12-25: 1,135 / 1,122 / 13 |
+| Accepted unique observations | **3,882** (3,882 before deduplication; 0 duplicate source timestamps) |
+| Rejected cycles | 18, all `endpoint_failed` (0 stale, future, currency, symbol, price, `updatedAt` or duplicate rejects) |
+| Nominal 30-second slots over elapsed span | 5,504.255209 (elapsed seconds ÷ 30), **not** a sample count or coverage measure |
+| Per-day cycle overlap / nominal 30-second slots | 2026-12-23: 24,466.080075 s / 815.536003; 2026-12-24: 86,400 s / 2,880; 2026-12-25: 54,261.576181 s / 1,808.719206 |
+| Source age `cycle_completed_at − updatedAt` (s) | n=3,882; min 4.919925; median 9.459108; mean 10.227346; p95 13.760809; max 44.577957 |
+| Cycle-gap distribution (3,899 gaps), bins `≤30 / (30,60] / (60,90] / (90,120] / (120,180] / (180,300] / (300,900] / (900,3600] / >3600` s | 1,888 / 1,951 / 49 / 2 / 0 / 3 / 2 / 3 / 1 |
+| Cycle gaps > 120 s | **9** of 3,899 (min 12.495805; median 30.006014; mean 42.351284; p95 33.858747; max 38,167.639802 s) |
+| Consecutive accepted-observation gaps > 120 s | **11** of 3,881 (adds two 179.58 s / 179.75 s within-day gaps between accepted observations; max 38,167.639802 s) |
+| Estimated usable-data time at ≤120 s continuity | **119,643.963858 s = 33.234434 h** (72.4554% of accepted span; 11 excluded gaps totaling 45,483.692398 s); definition in §4 |
 | Evaluated snapshots | 6,526 of 7,800 model-snapshot rows (two models) |
 
-The simulated fixture has 600 cycles (300 minutes) on 2026-12-23.
+The simulated fixture has 600 cycles (300 minutes) on 2026-12-23 and is excluded from all live inventory figures. The read-only inventory helper is `tools/live_inventory.py` with tests in `tests/test_live_inventory.py`; usage is documented in §4 and `README.md`.
 
 ---
 
@@ -184,74 +200,115 @@ The simulated fixture has 600 cycles (300 minutes) on 2026-12-23.
 
 Consequences:
 
-1. **Candles must be sample-derived.** A candle can be constructed from stored observations inside each UTC bucket. It must be labelled as sample-derived, never as exchange/broker OHLC.
-2. **What is preserved:** the observed sequence of prices (first, last, max, min of the samples), the number of samples, sample timestamps and source timestamps.
+1. **Candles must be sample-derived.** A candle is constructed only from admitted, unique `gold_usd` observations inside each UTC bucket. It must be labelled as sample-derived, never as exchange/broker OHLC. Missing or rejected samples are gaps, not filled points.
+2. **What is preserved:** the observed sequence of admitted prices (first, last, max, min of the unique valid samples), `sample_count` (unique admitted observations), occupied nominal slots, coverage ratio, internal gaps, rejection/staleness metadata and source timestamps.
 3. **What is lost:**
    - **True intraperiod high/low:** extremes between polls (up to ~30 s + poll latency) are missed. Real wicks can be shorter than actual market extremes.
    - **True open/close:** the first/last sample is not the exchange bucket open/close; it is the first/last polled snapshot.
    - **Volume and tick count:** not provided. The candle can carry `sample_count` only; `volume` must stay `null` and must not be relabelled as market volume.
    - **Bid/ask and spread:** not provided.
    - **Tick-by-tick movement:** not available; live updates are periodic snapshots.
-4. **Provider timestamp nuance:** `updatedAt` has one-second resolution and can repeat when the upstream price has not changed. Bucket assignment should use the existing engine convention (`cycle_completed_at`, when the observation became available to this system) so that chart candles stay causally consistent with GSI snapshots and outcomes (the same effective-availability rule corrected in Step 0A audit MAJOR 7). The provider `updatedAt` is stored as secondary metadata for freshness checks.
-5. **Gaps and failures:** failed or stale endpoints are already stored as failed cycles. A bucket with missing samples gets no invented data. Empty buckets are returned as gaps, and low-coverage buckets are flagged.
+4. **Provider timestamp nuance:** `updatedAt` has one-second resolution and can repeat when the upstream price has not changed. Bucket assignment, gaps and coverage use the existing engine convention `cycle_completed_at` (when the observation became available to this system), so chart candles stay causally consistent with GSI snapshots and outcomes (the same effective-availability rule corrected in Step 0A audit MAJOR 7). The provider `updatedAt` is preserved as source metadata, validated for staleness/future skew and used only for exact-timestamp deduplication (§3.1); it is never the availability timestamp.
+5. **Gaps and failures:** failed, missing, invalid, future-dated or stale samples are excluded from OHLC and disclosed in aggregate quality/rejection metadata. A bucket with missing samples gets no invented data. Empty buckets are returned as gaps, and low-coverage buckets are flagged. Repeated polling of an unchanged source timestamp is deduplicated and cannot inflate coverage or sample counts.
 
-### 3.1 Proposed derivation rules (design, not implemented)
+### 3.1 Proposed derivation, admission and quality rules (design, not implemented)
 
-For `interval = {5m: 300 s, 15m: 900 s, 1h: 3600 s, 4h: 14400 s, 1D: 86400 s}`:
+**Input admission (normative):**
+
+1. **Endpoint identity:** the chart provider reads only endpoint key `gold_usd` in a stored cycle, corresponding to `GET https://api.gold-api.com/price/XAU`. It never selects another endpoint key, never falls back to `cad_per_usd` or another asset/FX endpoint, and never fetches the provider. `ok` must be exactly `true`; the endpoint payload must be a JSON object.
+2. **Payload identity and price:** require `symbol == "XAU"` and payload `currency == "USD"` (explicit value check, not inferred from the endpoint key). Require the price to be a JSON number (not boolean/string), finite and strictly positive.
+3. **Source timestamp and age:** require a parseable timezone-aware `updatedAt`. Compute `source_age = cycle_completed_at − updatedAt`. Reuse the existing canonical engine quality convention: `FUTURE_SKEW_TOLERANCE_SECONDS = 5 s` and the active model's `max_source_age_seconds` (currently 90 s; see `configs/gsi-free-composite@0.1.0.json`). Accept only samples satisfying `-5 s <= source_age <= max_source_age`. A stricter policy may be owner-approved later, but it must be documented and versioned; this proposal does not silently loosen the canonical rule.
+4. **Exclusions:** missing endpoint, failed endpoint, non-object payload, symbol or currency mismatch, invalid/non-finite/non-positive price, missing/invalid `updatedAt`, future-dated beyond the 5 s tolerance, and stale samples older than the limit are rejected. They are **never** inputs to open/high/low/close, sample counts, occupied slots or coverage. Failed/stale/invalid observations may be shown only as disclosure or quality metadata (rejection reason counts); they are never forward-filled, interpolated or substituted into a candle. A stale prior price is not carried forward to cover a missing slot.
+5. **Availability time and deduplication:** use `cycle_completed_at` as the observation's availability timestamp for bucket assignment, gaps and coverage; preserve `updatedAt` as source metadata. Deduplicate admitted observations by exact source timestamp `updatedAt`: keep the earliest by `(cycle_completed_at, id)`; later observations with the same `updatedAt` are rejected as `duplicate_source_timestamp`. Repeated polling of unchanged upstream data therefore cannot increase `sample_count`, occupied slots or coverage.
+
+For admitted unique observations, with `interval = {5m: 300 s, 15m: 900 s, 1h: 3600 s, 4h: 14400 s, 1D: 86400 s}` and cadence 30 s:
 
 ```text
-bucket_start = floor_utc(observation_available_time, interval)
+bucket_start = floor_utc(observation_cycle_completed_at, interval)
 bucket_end   = bucket_start + interval
-open  = price of the earliest sample in [bucket_start, bucket_end)
-close = price of the latest sample in [bucket_start, bucket_end)
-high  = max(sample prices in bucket)
-low   = min(sample prices in bucket)
-sample_count = number of valid gold samples in bucket
+open  = price of the earliest admitted unique sample in [bucket_start, bucket_end)
+close = price of the latest admitted unique sample in [bucket_start, bucket_end)
+high  = max(admitted unique sample prices in bucket)
+low   = min(admitted unique sample prices in bucket)
+sample_count = number of admitted unique samples in bucket
+unique_valid_samples = sample_count
+nominal_samples = interval / 30 s            # 10, 30, 120, 480, 2880
+occupied_slots = number of distinct 30-second nominal slots containing >=1 admitted unique sample
+coverage_ratio = occupied_slots / nominal_samples   # bounded 0..1; never counts a slot twice
 volume = null
-is_closed = (now_utc >= bucket_end)
+is_closed = (cutoff >= bucket_end)
+is_complete = is_closed and occupied_slots == nominal_samples
 ```
 
-Quality flags per candle (any can be present):
+- **Sample count versus coverage:** `sample_count`/`unique_valid_samples` counts admitted unique observations; `occupied_slots` counts nominal 30-second positions occupied at least once. Two admitted observations in the same 30-second slot contribute 2 samples but only 1 occupied slot. Coverage is always based on occupied slots, bounded at 1.0, and is reported separately from `sample_count`/`sample_to_nominal_ratio`; multiple samples in one slot cannot inflate coverage. A bucket with no admitted samples is omitted and recorded as a gap, never filled.
+- **Missing-sample effect:** every unoccupied nominal slot lowers `coverage_ratio` and raises `missing_slots`; a time-closed bucket missing any nominal slot is incomplete. An omitted/empty bucket creates a gap entry in the series. Missing samples never trigger forward-fill, interpolation, volume fabrication or borrowing from another timeframe/provider.
+- **Forming versus completed:** the current bucket at the cutoff has `is_closed=false`, is the `forming_candle`, and is never labelled complete even if every elapsed slot so far is occupied. A completed candle requires `bucket_end <= cutoff`; it is `complete` only when `occupied_slots == nominal_samples` and is otherwise `closed but incomplete` (partial). For a `1D` candle, that requires all 2,880 nominal 30-second slots occupied.
 
-| Flag | Meaning |
+Quality flags/fields per candle (quality metadata is separate from OHLC inputs):
+
+| Flag / field | Meaning |
 |---|---|
-| `partial` | `is_closed` is false (forming candle; updates as new snapshots arrive) |
-| `single_sample` | Only one sample in the bucket (`open = high = low = close`) |
-| `low_coverage` | `sample_count` below a configurable fraction of nominal samples (~interval / 30 s) |
-| `sampling_gap` | Internal gap between consecutive bucket samples above the configured limit (e.g. 120 s) |
-| `stale_samples` | One or more samples failed the existing freshness/quality gates |
-| `endpoint_errors` | One or more endpoint polls failed in the bucket |
-| `simulated` | Candle built from the isolated simulated store |
+| `forming` / `partial` | `is_closed` is false (forming candle; updates as new snapshots arrive). Never complete. |
+| `single_sample` | `unique_valid_samples == 1` (`open = high = low = close`); not a completeness claim. |
+| `low_coverage` | `coverage_ratio` below a configurable fraction (to be owner-confirmed); report `unique_valid_samples`, `nominal_samples`, `occupied_slots`, `coverage_ratio` and `missing_slots` explicitly. |
+| `sampling_gap` | Internal gap between consecutive admitted bucket observations exceeds the configured limit (default 120 s); report `max_internal_gap_seconds`. |
+| `stale_source_observations` / `rejected_samples` | Counts of source observations rejected for staleness, future timestamp, invalid payload/price/timestamp, currency/symbol mismatch, duplicate timestamp or endpoint failure. Disclosure only; rejected samples are excluded from OHLC and coverage. |
+| `endpoint_errors` | One or more endpoint polls failed in the bucket. |
+| `simulated` | Candle built from the isolated simulated store. |
 
-Recommended quality labels (owner to confirm): `QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`. The UI badge must always state `SAMPLE-DERIVED OHLC — last-price snapshots, not exchange OHLC` (or equivalent), plus source, last update time and freshness.
+Recommended quality labels (owner to confirm): `QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`. The UI badge must always state `SAMPLE-DERIVED OHLC — last-price snapshots, not exchange OHLC` (or equivalent), plus source, last update time, unique sample count/coverage and freshness. Stale/rejected samples are disclosed as source-quality metadata and are never OHLC inputs.
 
 ### 3.2 How 4-hour and daily history accumulate
 
-- No backfill is permitted or attempted (provider history is key/premium gated; no paid feeds).
-- `4h` candles fill one bucket per 4 hours (6 per UTC day). At the measured 3,900 cycles (~2.9 UTC days with gaps) there are at most ~8 completed 4h buckets.
-- `1D` candles fill one bucket per UTC day. At measurement: 3 UTC-day buckets (2026-12-23, 2026-12-24, 2026-12-25), each partial because polling started mid-day on 2026-12-23 and stopped at 15:04 UTC on 2026-12-25; only fully polled days become complete daily candles.
-- A brand-new installation has **zero** candles until polling starts. First complete `1D` candle needs 24 hours of continuous polling. Daily indicator warm-up (e.g. 26 bars for MACD) therefore needs about 26 days of accumulation.
-- A day boundary is UTC midnight (proposed). The existing GSI session classes use U.S. Eastern time buckets; the mismatch must be disclosed on the chart. Alternative "market day" boundaries are an owner decision (existing project has no exchange calendar).
+- No backfill is permitted or attempted. Gold-API `/history` and `/ohlc` require an API key; the free plan offers 10 requests/hour shared between them and Premium ($10/month) offers unlimited history/OHLC access ([Gold-API FAQs](https://gold-api.com/faqs), [Gold-API pricing](https://gold-api.com/pricing), accessed 2026-12-26). The project avoids key-gated endpoints unless the owner separately authorizes them, so history is accumulated by live 30-second polling only.
+- `4h` candles fill one bucket per 4 hours UTC (six possible bucket starts per UTC day). A complete 4h bucket requires all 480 nominal 30-second slots occupied (`cycle_completed_at` availability time, unique admitted `gold_usd` observations). At the measured cutoff the store has 10 observed 4h buckets: 9 closed and 1 forming, **only 1 complete** (`2026-12-23T20:00:00Z`–`2026-12-24T00:00:00Z`), and 9 incomplete/partial because polling began inside a 4h bucket, took a long gap around 2026-12-25T00:00Z, and continues into the forming bucket. The forming bucket is never complete.
+- `1D` candles fill one bucket per UTC day. A complete daily bucket requires all 2,880 nominal 30-second slots occupied and the bucket closed at the cutoff. Measured: 3 UTC-day buckets observed (2026-12-23, 2026-12-24, 2026-12-25), consisting of **2 closed but incomplete** buckets and **1 forming** bucket; there are **0 genuinely complete UTC daily candles**. Polling started mid-day on 2026-12-23, has real gaps on 2026-12-24/25, and stopped mid-day on 2026-12-25. Missing slots are never filled, and a bucket that merely touches a UTC date is not a complete day.
+- A brand-new installation has **zero** candles until polling starts. The first complete `1D` candle requires a full UTC day with zero missing 30-second slots (2,880 unique admitted slots across all 24 hours). Even if every day were complete, daily indicator warm-up (for example 26 closed bars for MACD) therefore needs about 26 days of accumulation. `4h` indicators need complete 4h buckets, of which there is currently one; `1h` has 14 complete of 37 observed, `15m` 90 of 141, `5m` 331 of 409.
+- A day boundary is UTC midnight (proposed). The existing GSI session classes use U.S. Eastern time buckets; the mismatch must be disclosed on the chart. Alternative "market day" boundaries are an owner decision (the existing project has no exchange calendar).
 
 ---
 
 ## 4. Historical data availability and warm-up limitations (launch view)
 
-Snapshot at design time (local live store):
+Reconciled from the local read-only live store at cutoff `2026-12-25T15:04:21.576181Z` with `tools/live_inventory.py` (3,900 cycles; exact elapsed **1.9112 days** = 45.868793 h; **3 UTC dates touched**; **3,882 unique admitted observations**; 18 failed-endpoint cycles; 5,504.255209 nominal 30-second slots over the elapsed span). These are observed chart-bucket counts, not a promise of future completeness:
 
-| Timeframe | Upper bound of completed candles from measured data | Notes |
-|---|---|---|
-| 5m | ≈ 390 possible buckets (fewer with gaps) | ~32.5 h of samples; good for short intraday view |
-| 15m | ≈ 130 possible buckets | ~2 days |
-| 1h | ≈ 32 possible buckets | Too short for 26–50 bar indicator ranges |
-| 4h | ≈ 8 possible buckets | MACD/ADX/BB/Stochastic unusable until days accumulate |
-| 1D | 3 partial UTC-day buckets | No complete daily candle yet; daily indicators unavailable for weeks |
+| Timeframe | Buckets observed | Closed (forming) | Complete | Partial / incomplete | Unique samples per bucket (min / median / max) | Coverage `occupied_slots / nominal_samples` (min / median / max) |
+|---|---:|---:|---:|---:|---|---|
+| `5m` (10 nominal slots) | 409 | 408 (1) | 331 | 78 | 1 / 10 / 11 | 0.100000 / 1.000000 / 0.943521 |
+| `15m` (30 nominal slots) | 141 | 140 (1) | 90 | 51 | 1 / 30 / 30 | 0.033333 / 1.000000 / 0.912293 |
+| `1h` (120 nominal slots) | 37 | 36 (1) | 14 | 23 | 6 / 119 / 120 | 0.050000 / 0.991667 / 0.869144 |
+| `4h` (480 nominal slots) | 10 | 9 (1) | 1 | 9 | 232 / 386.5 / 480 | 0.483333 / 0.800000 / 0.803958 |
+| `1D` (2,880 nominal slots) | 3 | 2 (1) | **0** | 3 | 816 / 1,122 / 1,944 | 0.283333 / 0.386458 / 0.446644 |
+
+**Daily bucket detail (UTC):**
+
+| UTC bucket | Samples | Occupied slots / nominal | Coverage | Missing slots | Max internal gap (s) | Start gap (s) | End gap (s) | State |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 2026-12-23 | 816 | 816 / 2,880 | 0.283333 | 2,064 | 33.630157 | 61,933.919925 | 12.404064 | closed, incomplete (polling began 17:12Z) |
+| 2026-12-24 | 1,944 | 1,930 / 2,880 | 0.670139 | 950 | 3,020.489157 | 43.337493 | 18,277.814074 | closed, incomplete (gaps/end) |
+| 2026-12-25 | 1,122 | 1,113 / 2,880 | 0.386458 | 1,767 | 179.748889 | 19,889.825728 | 32,138.423823 | forming at cutoff, incomplete |
+
+**Definitions and distinctions (do not conflate):**
+
+- **Dates touched vs elapsed time:** 3 UTC calendar dates are touched (23, 24, 25 December) but the polling span is only 1.9112 days because it starts on 23 December at 17:12Z and ends on 25 December at 15:04Z. Reporting "3 days" as elapsed history is misleading.
+- **Nominal slots vs actual observations vs coverage:** elapsed time divided by 30 s gives 5,504.255209 nominal slots. Actual unique admitted observations are 3,882. Occupied nominal slots and coverage are computed inside each real UTC bucket; `coverage_ratio = occupied 30-second slots / nominal slots` and is always ≤1. A bucket's `sample_count` can exceed its occupied slots, but coverage never counts a slot twice. Total cycles divided by nominal samples is not coverage.
+- **Completed vs partial buckets:** a bucket is **complete** only if it is time-closed at the cutoff and every nominal 30-second slot is occupied. The forming bucket is never complete. Completed 4h buckets: 1; completed daily candles: **0**. Closed 4h buckets with missing slots: 8; closed daily buckets with missing slots: 2.
+- **Estimated usable-data time (a separate continuity measure):** sum of consecutive accepted-observation intervals ≤120 s = **119,643.963858 s = 33.234434 h**, which is 72.4554% of the 165,127.656256 s accepted span, excluding 11 gaps totaling 45,483.692398 s. Sensitivity: ≤60 s → 115,798.065825 s / 32.166129 h (68 excluded); ≤90 s → 119,163.599984 s / 33.101000 h (16 excluded); ≤180 s → 120,003.295991 s / 33.334249 h (9 excluded); ≤300 s → 120,570.757969 s / 33.491877 h (6 excluded). This is **not** coverage, not a count of complete buckets, not calendar time and not trading time. There are 9 cycle gaps >120 s among 3,899 cycle intervals, but 11 accepted-observation gaps >120 s among 3,881 intervals because rejected cycles create two additional >120 s gaps between accepted observations.
+
+**Read-only inventory tool:** `tools/live_inventory.py` reads `raw_cycles` with SQLite URI `mode=ro` and `PRAGMA query_only=ON`, prints aggregate metadata only (never prices), does not write or create a database, and exits 2 with an explicit message if the database is missing. Reproduce the reconciled figures with:
+
+```sh
+python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z
+python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z --details "4h,1D" --json
+```
+
+Quote `"4h,1D"` in PowerShell (an unquoted comma is parsed as an argument separator). The optional flags are `--max-source-age` (default 90 s), `--gap-threshold` (default 120 s), `--usable-threshold` (default 120 s) and `--details "none"`; tests are in `tests/test_live_inventory.py`. If `runtime/live.sqlite3` is absent on another machine, the tool reports that explicitly and computes nothing — withdraw all measured-history figures rather than substituting demo/simulated data.
 
 Implications:
 
 - The chart must show honest empty/gap states rather than stretching or interpolating.
-- Indicators that lack sufficient closed candles must state `insufficient history (n of k bars)` and not draw values.
-- Per-timeframe GSI summary entries may be `UNAVAILABLE`/suppressed during warm-up or gaps; they must not borrow values from another timeframe.
+- Indicators that lack sufficient closed candles must state `insufficient history (n of k bars)` and not draw values. Currently even `1D` has zero complete candles.
+- Per-timeframe GSI display entries may be `UNAVAILABLE`/suppressed during warm-up or gaps; downsampled global readings must be labelled with their model identity and original timestamp, never presented as independently calculated timeframe-specific GSI.
 - The simulated fixture is for UI testing only and must remain clearly labelled `SIMULATED`.
 
 ---
@@ -264,9 +321,10 @@ Design principles: keep the server read-only; keep data, model and presentation 
 
 ```text
 ┌──────────────────────────────┐        ┌──────────────────────────────────────┐
-│ Gold-API.com (8 endpoints)   │        │ Existing GSI pipeline (UNCHANGED)    │
-│ free, no key, ~30 s updates  │        │ collector → raw_cycles → engine →    │
-│ last-price snapshots ONLY    │        │ snapshots / outcomes                 │
+│ Gold-API.com (8 endpoints;   │        │ Existing GSI pipeline (UNCHANGED)    │
+│ chart reads only gold_usd)   │        │ collector → raw_cycles → engine →    │
+│ free /price snapshots ~30 s  │        │ snapshots / outcomes                 │
+│ last-price snapshots ONLY    │        │                                      │
 └──────────────┬───────────────┘        └──────────────────┬───────────────────┘
                │ HTTP (existing 30 s poll)                 │
                ▼                                           │
@@ -280,11 +338,14 @@ Design principles: keep the server read-only; keep data, model and presentation 
 │ Market-data provider abstraction (NEW, future implementation)                 │
 │                                                                               │
 │  MarketDataProvider (interface)                                               │
-│   ├─ GoldApiSnapshotProvider   ← reads stored raw_cycles (no new polling)      │
+│   ├─ GoldApiSnapshotProvider   ← reads stored raw_cycles (no new polling;     │
+│   │                              only gold_usd /price/XAU, USD payload check) │
 │   └─ CtraderAdapter (FUTURE, design only; never connected here)                │
 │                                                                               │
 │  Normalizers: PriceObservation · Candle · CandleSeries · Quality · Freshness  │
-│  Candle builder: stored observations → sample-derived candles per timeframe    │
+│  Candle builder: admitted unique observations → sample-derived candles;       │
+│    rejects failed/stale/invalid/duplicate samples; buckets use                 │
+│    cycle_completed_at; empty buckets stay gaps (no forward-fill/interpolation) │
 └──────────────┬────────────────────────────────────────────────────────────────┘
                │ normalized candles / status / metadata
                ▼
@@ -304,8 +365,9 @@ Design principles: keep the server read-only; keep data, model and presentation 
 │   ├─ Candlestick chart view (vendored chart library adapter)                  │
 │   ├─ Drawing overlay (time/price-anchored model: trendline, h-line, rect, zone)│
 │   ├─ Indicator panes / overlays                                               │
-│   ├─ GSI history panel (follows selected timeframe; separate from chart data)  │
-│   ├─ 5-timeframe sentiment summary strip (separate readings, no aggregate)     │
+│   ├─ GSI history panel (downsampled global GSI display; not timeframe calc)   │
+│   ├─ 5-timeframe summary strip (same stored global GSI read, each entry      │
+│   │   labelled with model identity, original timestamp, horizons; no total)  │
 │   └─ GSI hero gauge + outer exhaustion ring + legend (classifier result only)   │
 │                                                                               │
 │  Domain (client-side, pure modules)                                           │
@@ -317,6 +379,7 @@ Design principles: keep the server read-only; keep data, model and presentation 
 Data-boundary rules:
   - Candles, observations, indicators and status are read-only API data.
   - GSI readings come from existing GSI endpoints/snapshots, never from candle math.
+  - Per-timeframe summary entries are separate views of the same stored global GSI reading, each labelled with model identity, original observation timestamp and feature horizons (15/30/60 m). They are not independently calculated timeframe-specific GSI models; genuine multi-timeframe models require a separate future methodology (§11.5).
   - Exhaustion classification reads prices only; GSI engine never reads exhaustion.
   - Drawings/workspace never enter SQLite or archives unless owner approves a write API.
 ```
@@ -326,8 +389,8 @@ Data-boundary rules:
 | Component | Proposed path | Responsibility |
 |---|---|---|
 | Provider interface | `gsi/marketdata/base.py` | Dataclasses/protocols for observations, candles, capabilities, status, freshness, quality |
-| Gold-API adapter | `gsi/marketdata/gold_api.py` | Read stored `raw_cycles`; expose observations/candles; no network calls |
-| Candle builder | `gsi/marketdata/candles.py` | UTC bucketing, sample-derived OHLC, flags, gap descriptors, incomplete-candle handling |
+| Gold-API adapter | `gsi/marketdata/gold_api.py` | Read stored `raw_cycles`; expose observations/candles; no network calls; select only endpoint key `gold_usd` and validate USD/XAU payload identity (§3.1) |
+| Candle builder | `gsi/marketdata/candles.py` | Admission/staleness/future-skew validation, duplicate-`updatedAt` deduplication, UTC bucketing on `cycle_completed_at`, sample-derived OHLC, occupied-slot coverage, flags, gap descriptors, rejection counts, incomplete-candle handling |
 | cTrader adapter | `gsi/marketdata/ctrader.py` | **Design placeholder only** (not created/connected in this scope) |
 | Indicator engine | `gsi/indicators.py` | Pure standard indicators; deterministic; parameters validated; no I/O |
 | Exhaustion classifier | `gsi/exhaustion.py` | Price-only, GSI-independent classification behind a versioned config |
@@ -335,7 +398,7 @@ Data-boundary rules:
 | Frontend chart modules | `web/chart/*.js` | Chart adapter, panes, crosshair, live update, provenance badges |
 | Frontend drawing layer | `web/chart/drawings.js` | Coordinate conversion, hit-testing, editing, cross-timeframe rendering |
 | Frontend workspace store | `web/workspace.js` | Versioned persistence, validation, migration, corruption recovery, export/import |
-| GSI panel + gauge ring | `web/app.js` (extend) | History panel under chart, 5-timeframe summary, outer gauge ring + legend |
+| GSI panel + gauge ring | `web/app.js` (extend) | History panel under chart (downsampled global GSI display, not timeframe-specific calculation), five-timeframe summary (same stored reading with model identity/timestamp/horizons), outer gauge ring + legend |
 | Vendored chart library | `web/vendor/lightweight-charts/` | Pinned standalone bundle + LICENSE + NOTICE + hash record |
 
 Server-side candle/indicator/exhaustion computation is recommended because the project has a Python test suite and no JavaScript test runner; the pure functions become testable with existing pytest infrastructure. The browser stays a renderer plus interaction/state layer. Trade-off: each indicator parameter change makes a small local GET instead of an instant client recompute; acceptable for a local single-user server (see §12).
@@ -401,14 +464,17 @@ MarketDataProvider
 
 | Field | Type | Notes |
 |---|---|---|
-| `symbol` | string | `XAUUSD` |
-| `observation_time_utc` | ISO-8601 UTC | Effective availability time (`cycle_completed_at`) |
-| `source_time_utc` | ISO-8601 UTC or null | Provider `updatedAt` |
-| `price` | number | Last-price snapshot |
+| `symbol` | string | `XAUUSD`; payload metadata must be `symbol == "XAU"` |
+| `source_endpoint_key` | string | Must be `gold_usd`; never `cad_per_usd` or any other key |
+| `source_url` | string | Must be `https://api.gold-api.com/price/XAU` |
+| `payload_currency` | string | Must be payload value `"USD"` (checked explicitly; never inferred from endpoint key) |
+| `observation_time_utc` | ISO-8601 UTC | Effective availability time (`cycle_completed_at`), used for buckets/gaps/coverage |
+| `source_time_utc` | ISO-8601 UTC | Provider `updatedAt`; validated for parseability, future skew (≤5 s) and staleness (≤ active model `max_source_age_seconds`, default 90 s) |
+| `price` | number | Last-price snapshot; must be finite, strictly positive JSON number |
 | `bid`, `ask` | number or null | Null for Gold-API |
 | `source_id` | string | e.g. `gold-api.com:price/XAU` |
 | `provenance` | string | `LIVE_SNAPSHOT` / `HISTORICAL_STORED` / `SIMULATED` |
-| `quality` | object | `{ok, flags[], source_age_seconds}` |
+| `quality` | object | `{ok, flags[], source_age_seconds, rejection_reason?}`; rejected samples are metadata only, never emitted as admitted observations |
 
 **Candle**
 
@@ -417,15 +483,19 @@ MarketDataProvider
 | `symbol` | string | `XAUUSD` |
 | `timeframe` | enum | `5m`, `15m`, `1h`, `4h`, `1D` only |
 | `bucket_start_utc`, `bucket_end_utc` | ISO-8601 UTC | UTC-aligned |
-| `open`, `high`, `low`, `close` | number | Sample-derived |
-| `sample_count` | integer | Number of valid observations used |
+| `open`, `high`, `low`, `close` | number | Sample-derived from admitted unique observations; missing/rejected/failed/stale observations never enter OHLC |
+| `sample_count` | integer | `unique_valid_samples`: admitted unique observations in bucket (deduplicated by exact `updatedAt`) |
+| `occupied_slots` | integer | Distinct 30-second nominal slots containing ≥1 admitted unique observation |
+| `nominal_samples` | integer | `interval / 30 s` → 10 / 30 / 120 / 480 / 2,880 |
+| `coverage_ratio` | number | `occupied_slots / nominal_samples`, bounded 0..1; separate from `sample_count` and never inflated by duplicate samples |
 | `volume` | null | Not provided; never fabricated |
 | `bar_basis` | string | `periodic_last_price_snapshots` |
 | `source_class` | string | `sample-derived` |
 | `is_exchange_ohlc` | boolean | Always `false` for Gold-API |
-| `is_closed` | boolean | False for the forming candle |
+| `is_closed` | boolean | False for the forming candle (`bucket_end > cutoff`) |
+| `is_complete` | boolean | `is_closed and occupied_slots == nominal_samples`; forming candle is never complete |
 | `source_id`, `provenance` | string | Source identity and mode |
-| `quality` | object | `{flags[], sample_count, nominal_samples, coverage, max_gap_seconds, first_sample_utc, last_sample_utc}` |
+| `quality` | object | `{flags[], sample_count, unique_valid_samples, nominal_samples, occupied_slots, missing_slots, coverage_ratio, max_gap_seconds, first_sample_utc, last_sample_utc, rejected_sample_count, stale_rejected_count, duplicate_rejected_count, endpoint_failure_count}` — rejected/stale counts are disclosure metadata only |
 
 **CandleSeries**
 
@@ -438,18 +508,33 @@ MarketDataProvider
 | `candles` | [Candle] | Ascending bucket time; closed buckets |
 | `forming_candle` | Candle or null | Current incomplete bucket |
 | `gaps` | [Gap] | `{start_utc, end_utc, buckets_missing}` — never filled |
-| `quality_summary` | object | Counts, gap count, coverage stats |
+| `quality_summary` | object | `{unique_valid_samples, rejected_samples_by_reason, nominal_slots, occupied_slots, coverage_ratio, gap_count, max_gap_seconds}`; rejected/stale/failed counts are disclosure only |
 | `freshness` | object | Age, limit, state |
-| `warnings` | [string] | e.g. sample-derived disclosure, short history |
+| `warnings` | [string] | e.g. sample-derived disclosure, short history, zero complete daily candles |
+
+**TimeframeSummaryEntry (display-only downsampled global GSI view)**
+
+| Field | Type | Notes |
+|---|---|---|
+| `display_timeframe` | enum | `5m`, `15m`, `1h`, `4h`, `1D` label requested by the strip |
+| `reading_kind` | enum | `GLOBAL_GSI_DOWNSAMPLED_VIEW` or `UNAVAILABLE` / `SUPPRESSED`; never `timeframe_specific_gsi` |
+| `underlying_model_id`, `underlying_model_version` | string | Actual stored global model identity/version |
+| `observation_time_utc` | ISO-8601 UTC | Original stored observation timestamp; never fabricated per timeframe |
+| `model_feature_horizons` | array | Existing model horizons only (`15m`, `30m`, `60m`); not the display timeframe |
+| `display_bucket_start_utc`, `display_bucket_end_utc` | ISO-8601 UTC | Bucket grid used for downsampling/display |
+| `reading` | number or null | Last valid stored smoothed GSI in bucket; null when unavailable/suppressed |
+| `direction_label`, `freshness` | string / object | Display-only direction and age |
 
 **Missing / incomplete handling rules (normative for future implementation):**
 
-1. Never interpolate, forward-fill or invent a candle.
-2. Empty buckets are omitted from `candles` and described in `gaps`; the chart renders empty space.
-3. The current bucket is `forming_candle` with `is_closed=false`, `partial` flag, updated on refresh.
+1. Never interpolate, forward-fill or invent a candle. A stale prior sample is not carried forward.
+2. Empty buckets are omitted from `candles` and described in `gaps`; the chart renders empty space. Missing samples lower occupied-slot coverage and are recorded as gap/quality metadata.
+3. The current bucket is `forming_candle` with `is_closed=false`, `partial` flag, `is_complete=false`, updated on refresh. Only time-closed buckets can be complete, and only when every nominal 30-second slot is occupied.
 4. Indicators use closed candles; a value for the forming candle may be shown only when explicitly marked provisional.
 5. All timeframes outside the five-value enum are rejected with HTTP 400, including tick formats.
 6. Every response carries source identity, `bar_basis`, freshness and quality metadata so the UI can label them without extra state.
+7. Admission and deduplication follow §3.1 exactly: `gold_usd` only, USD/XAU payload identity, finite positive price, valid `updatedAt` within future-skew/staleness bounds; duplicate exact source timestamps keep only the earliest by `(cycle_completed_at, id)`; availability/bucket time is `cycle_completed_at`.
+8. Five-timeframe summary/GSI panel entries are separate labelled views of the same stored global GSI observation with its actual model identity, original timestamp and calculation horizons. They must never be presented as independently validated timeframe-specific GSI models; genuine multi-timeframe models require the separate methodology in §11.5.
 
 ### 6.3 Future cTrader adapter (architectural only)
 
@@ -463,12 +548,12 @@ Evaluated against the required features (candlestick, five timeframes, pan/zoom,
 
 | Option | Licence / attribution | Candlesticks, pan/zoom, crosshair | Indicators | Drawings | Bundling / CSP | Verdict |
 |---|---|---|---|---|---|---|
-| **TradingView Lightweight Charts v5** | Apache-2.0. Requires “attribution notice” from NOTICE + link to tradingview.com on a public page (or `attributionLogo` on the chart). | Yes: candlestick/bar/line series, canvas rendering, pan/zoom, crosshair, time/price scales, v5 panes, price lines. | None built in; examples exist. We implement indicators ourselves. | Primitives (series/pane custom drawing) exist; drawing tools/editing built by us. | Single standalone JS bundle can be vendored locally and served from `/...` (`script-src 'self'`). No eval expected; verify. No CDN. | **Recommended** |
-| **KLineChart v10** | Apache-2.0, no on-screen credit required. | Yes: candles, pan/zoom, crosshair, panes. | 27 built-in indicators (MA/EMA/SMA/BOLL/MACD/RSI/KDJ/DMI etc.), configurable defaults. | 16 built-in overlays incl. straight/segment/price lines; rectangle/zone as custom overlays. | Zero-dependency standalone bundle; local vendoring possible. | Strong alternative if built-in indicators/drawings preferred |
+| **TradingView Lightweight Charts v5** (evaluated release `v5.4.0`) | Apache-2.0 ([LICENSE](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/LICENSE)); [NOTICE](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/NOTICE) requires the TradingView attribution notice/link (or `attributionLogo` on the chart). | Yes: candlestick/bar/line series, canvas rendering, pan/zoom (`handleScroll`/`handleScale`), crosshair, time/price scales, v5 panes, price lines ([API docs](https://tradingview.github.io/lightweight-charts/docs/api), [panes](https://tradingview.github.io/lightweight-charts/docs/panes)). | None built in; examples exist. We implement indicators ourselves. | Primitives (custom series/pane drawings) exist ([plugins/primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/intro)); drawing tools/editing built by us. | Single standalone JS bundle can be vendored locally and served from `/...` (`script-src 'self'`). No eval expected; verify. No CDN. | **Recommended** |
+| **KLineChart v10** (evaluated release `v10.1.1`) | Apache-2.0 ([LICENSE](https://github.com/klinecharts/KLineChart/blob/main/LICENSE)); no on-screen credit required. | Yes: candles, pan/zoom, crosshair, panes ([quick start](https://klinecharts.com/en-US/guide/quick-start)). | 27 built-in indicators (MA/EMA/SMA/BOLL/MACD/RSI/KDJ/DMI etc.), configurable defaults ([indicator docs](https://klinecharts.com/en-US/guide/indicator)). | 16 built-in overlays incl. straight/segment/price lines; rectangle/zone as custom overlays ([overlay docs](https://klinecharts.com/en-US/guide/overlay)). | Zero-dependency standalone bundle; local vendoring possible. | Strong alternative if built-in indicators/drawings preferred |
 | **Apache ECharts 6** | Apache-2.0 + NOTICE. | `candlestick` series, dataZoom, axisPointer; grid panes. | No built-in standard indicators. | `graphic`/`brush`/markLine; drawing persistence custom. | Large general-purpose library; modular build possible; local vendoring possible. | Workable but heavier and more custom glue |
 | **uPlot** | MIT. | OHLC bars (not true candle bodies); zoom/pan. | None. | None. | Very small; local vendoring. | Not suitable without custom candle rendering |
 | **Chart.js + chartjs-chart-financial** | MIT (both). | Candlestick plugin; zoom/pan via extra plugin. | None. | None. | Local vendoring. | Less suited for dense financial interaction |
-| **TradingView Advanced Charts / Charting Library** | Proprietary “FreeAdvancedChartsAgreement”: not redistributable; prohibited in public code repositories (§2.5(a)); free-offering-only, not for private/internal use (§2.4). | Full pro chart features. | Built-in. | Built-in. | Cannot be vendored in this public repository. | **Rejected (licensing)** |
+| **TradingView Advanced Charts / Charting Library** | Proprietary licence; official [quick-start](https://www.tradingview.com/charting-library-docs/latest/quick-start) states the library is not redistributable and is prohibited for use in public repositories; free-offering/agreement restrictions apply ([product](https://www.tradingview.com/advanced-charts/), [docs](https://www.tradingview.com/charting-library-docs/)). | Full pro chart features. | Built-in. | Built-in. | Cannot be vendored in this public repository. | **Rejected (licensing)** |
 | **Highcharts Stock** | Commercial/proprietary licensing. | Full. | Built-in. | Built-in. | Licence dependency; not open source. | Not selected |
 | **Extend existing custom Canvas 2D** | No third-party dependency or attribution. | Must build candles, pan/zoom, crosshair, scales, panes. | Must build all. | Must build all. | Fully compatible by construction. | **Fallback**; highest build and QA cost |
 
@@ -483,7 +568,7 @@ Why:
 3. Local bundling keeps the strict CSP (`script-src 'self'`, `connect-src 'self'`), no CDN, no npm/build step. Add the library `LICENSE` and `NOTICE`, show the required TradingView attribution notice and link (or enable `attributionLogo`), and record the pinned version and SHA-256 in `web/vendor/lightweight-charts/VENDOR.md`.
 4. KLineChart is the main alternative if the owner prefers built-in indicators and drawing overlays. Trade-offs: its indicator math/defaults (e.g. DMI instead of ADX, KDJ instead of Stochastic) must be reconciled with standard definitions; its drawing/overlay persistence needs conversion into our workspace schema; and its CSS/styling footprint needs review. It still requires custom rectangle/zone overlays.
 
-Conditions at implementation time (Phase 2 gate): verify the exact pinned release supports CSP without `eval`, verify licence text and attribution placement, and benchmark rendering with the largest expected series (see §12).
+Conditions at implementation time (Phase 2 gate): verify the exact pinned release (currently evaluated: Lightweight Charts `v5.4.0`; KLineChart `v10.1.1`) supports CSP without `eval`, verify that release's `LICENSE`/`NOTICE` and attribution placement, and benchmark rendering with the largest expected series (see §12). Primary-source links for the comparison are listed in §19; they are summaries of the public terms, not legal advice.
 
 ### Decision to verify before adoption: is a vendored third-party JS file acceptable?
 
@@ -709,32 +794,46 @@ New navigation section **Charting workspace** (owner-facing), keeping existing s
 │  GSI history panel (follows selected timeframe; aligned time axis)         │
 │  ── GSI composite vs baseline, suppression bands, gaps not filled ──       │
 ├────────────────────────────────────────────────────────────────────────────┤
-│  Sentiment by timeframe (separate readings — no aggregate number)          │
-│  5m: 47.2 Bearish · 15m: 44.8 Bearish · 1h: 56.1 Bullish ·                 │
-│  4h: 61.4 Bullish · 1D: 58.0 Bullish   (each with timestamp/freshness)     │
+│  Five-timeframe summary (separate cards, all views of the SAME stored        │
+│  global GSI reading — NOT timeframe-specific GSI models; no aggregate)       │
+│  each card: GSI reading · model id/version · original observation time      │
+│             · model feature horizons 15/30/60m · display timeframe label     │
+├────────────────────────────────────────────────────────────────────────────┤
+│  Sentiment reading example (per card, not five model outputs):               │
+│  5m view: GSI 47.2 Bearish · model gsi-free-composite@0.1.0 ·               │
+│           obs 2026-12-25T15:04:20Z · horizons 15/30/60m · age 6s            │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 11.2 GSI history panel
 
 - Placed **directly beneath** the candlestick chart as its own panel with its own canvas/axes.
-- **Follows the selected candlestick timeframe** (one of the five).
-- Data source: existing GSI snapshots (smoothed and raw), viewed on the selected bucket grid. Display rule (proposed): for each bucket, show the **last valid evaluated smoothed GSI** in that bucket, with the original snapshot timestamp in the tooltip and a count of observations in the bucket; suppressed buckets show a suppression band/marker and no value. This is downsampling of existing readings for display, not a new GSI computation and not blending across timeframes.
-- Tooltip and labels state the original 30-second observation timestamps; gaps and suppressed readings are never interpolated.
+- **Follows the selected candlestick timeframe** only as a **display bucket grid**. Data source: existing stored global GSI snapshots (smoothed and raw at the engine's existing 30-second observation cadence), **downsampled** onto the selected chart bucket. This is a historical display of the existing global GSI observation, **not** a timeframe-specific GSI calculation or transform of the model.
+- Display rule (proposed): for each bucket, show the **last valid evaluated smoothed GSI** in that bucket, with the original snapshot timestamp in the tooltip and a count of observations in the bucket; suppressed buckets show a suppression band/marker and no value. Never invent a reading for a bucket with no stored observation, never forward-fill, never blend across buckets/timeframes and never imply the GSI was computed on the chart timeframe.
+- Every panel label/tooltip identifies the underlying model id/version, original observation timestamp and the engine's actual model feature horizons (`15m`, `30m`, `60m` as currently configured), not the chart timeframe. The engine does **not** produce independently validated `5m`, `15m`, `1h`, `4h` or `1D` GSI models; duplicating the global reading under five timeframe labels must not be read as five timeframe-specific sentiment calculations. A genuine multi-timeframe model is a separate future methodology (§11.5).
 - The existing `#history` section and historical archive remain unchanged.
 
 ### 11.3 Five-timeframe summary strip
 
 - Five separate cards/labels: `5m`, `15m`, `1h`, `4h`, `1D`.
-- Each shows its own latest available direction reading for gold (the existing composite GSI smoothed value and direction label), the timestamp of that reading, its age/freshness, and a direction transition marker versus the prior bucket if available.
-- Explicitly **not** averaged, weighted or merged into one aggregate number. If a timeframe has no fresh usable reading, show `UNAVAILABLE`/`SUPPRESSED` with reason; never borrow another timeframe.
-- A disagreement indicator (text/icon, not a score) highlights when the five timeframes differ, supporting the owner's interpretation without imposing a hierarchy.
+- Each card displays the latest available reading from the **same stored global GSI smoothed series** mapped to that display timeframe grid. It is labelled explicitly as a downsampled global GSI view (not a timeframe-specific GSI model) and shows:
+  - the **actual model identity/version** (`gsi-free-composite@0.1.0`, etc.);
+  - the **original observation timestamp** of the stored reading and its age/freshness;
+  - the **model calculation horizons actually used** (currently `15m`, `30m`, `60m` feature/outcome horizons), not the selected chart timeframe;
+  - the display bucket context and a direction transition marker only when a prior stored bucket reading exists.
+- Never label a downsampled global GSI observation as "5m sentiment", "4h sentiment", "daily sentiment" or equivalent timeframe-specific sentiment. The timeframe label is only the display grid. The UI must state plainly that one global GSI series is being viewed, that GSI observation frequency differs from model feature horizons and chart timeframe, and that independently validated timeframe-specific GSI models are not produced by the current engine.
+- If a card has no fresh usable stored reading (or the display bucket is unmapped/empty), show `UNAVAILABLE`/`SUPPRESSED` with reason; never borrow from another timeframe, interpolate or fabricate a per-timeframe value.
+- Explicitly **not** averaged, weighted or merged into one aggregate number. Differences between cards (if any) arise only from which stored global observation lies in each display grid; an optional disagreement indicator must be worded as a difference between displayed snapshots of the same global GSI, not as disagreement among five independent models. No fixed timeframe hierarchy is imposed.
 
 ### 11.4 Interpretation helpers (display only)
 
 - Price structure comes from the chart and the owner's drawings (e.g. a 4h resistance zone visible on all timeframes).
-- GSI context shows each timeframe's direction, transitions and disagreement.
+- GSI context shows each display grid's mapped reading with its true model identity, original timestamp and horizons; the interface must not suggest five independently calculated timeframe sentiments.
 - The UI includes a neutral note: no fixed timeframe hierarchy is assumed; the owner interprets the market and makes decisions. No trading signals or recommendations.
+
+### 11.5 Future multi-timeframe GSI methodology requirement (separate approval; out of scope)
+
+If the owner later wants genuinely timeframe-specific GSI models rather than a downsampled global display, that is a **separate future research/design scope**, not authorized or designed here. It would require at minimum: an owner-approved methodology defining per-timeframe features, horizons, sampling frequency, normalization and weighting; explicit data requirements (including sufficient history per timeframe — current local history has zero complete daily candles, §4); no use of legacy 0–40 thresholds or score-42 observations; out-of-sample/test design and validation with honest uncertainty; a fresh holdout not consumed from existing research if applicable; implementation and regression tests; versioned configs/models; and dated reports. No such model, claim, validation or implementation exists now, and none may be implied by the five-timeframe summary strip.
 
 ---
 
@@ -742,15 +841,15 @@ New navigation section **Charting workspace** (owner-facing), keeping existing s
 
 | Area | Requirement |
 |---|---|
-| CSP | Keep `default-src 'self'`; no CDN, no external fonts/images/scripts; verify the vendored library works without `'unsafe-eval'`; any CSP change needs explicit review. |
+| CSP | Keep `default-src 'self'`; no CDN, no external fonts/images/scripts; verify the vendored library works without `'unsafe-eval'`; any CSP change needs explicit review. Lightweight Charts `v5.4.0` is the evaluated release ([release](https://github.com/tradingview/lightweight-charts/releases/tag/v5.4.0), [docs](https://tradingview.github.io/lightweight-charts/docs)); CSP compatibility is a Phase 2 check, not a measured claim. |
 | Static serving | Add vendored asset paths explicitly to the static whitelist (no directory traversal, correct content types). |
-| Third-party code | Pin exact version; vendor unmodified production bundle; include `LICENSE` + `NOTICE`; record version, source URL and SHA-256 in `VENDOR.md`; include the required TradingView attribution notice/link. |
+| Third-party code | Pin exact version (evaluated: Lightweight Charts `v5.4.0`; KLineChart is the alternative evaluated at `v10.1.1`); vendor unmodified production bundle; include `LICENSE` + `NOTICE` ([Lightweight Charts LICENSE](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/LICENSE), [NOTICE](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/NOTICE); [KLineChart LICENSE](https://github.com/klinecharts/KLineChart/blob/main/LICENSE)); record version, source URL and SHA-256 in `VENDOR.md`; include the required TradingView attribution notice/link. |
 | Read-only API | New chart/indicator/exhaustion routes are `GET`/`HEAD` only, side-effect free, no external fetch, no writes, consistent security headers and `Cache-Control: no-store`. Unsupported methods stay 405. |
 | Input validation | Strict allow-list: symbol, timeframe enum (five values only), indicator types/parameter ranges, numeric bounds, request size/limits. Reject unknown query parameters or invalid values with JSON 400. |
 | Workspace data | Treat imported/localStorage data as untrusted: schema validation, length/type limits, labels rendered via `textContent` (never HTML), no URLs/scripts accepted in drawing fields; no secrets stored. |
 | XSS | Any drawing labels, indicator names and provenance text are escaped; no `innerHTML` with user data. |
 | Persistence | Browser-local only; no server-side write endpoint added unless owner explicitly approves it. Quarantine corrupted data rather than deleting it. |
-| Data licensing | Gold-API terms stay as already recorded; no paid/keyed/historical endpoint; serialized candles carry disclosure that they are sample-derived, not exchange OHLC and not for redistribution as exchange data. |
+| Data licensing | Gold-API [terms](https://gold-api.com/terms) (effective 2026-09-10; commercial use permitted; no accuracy warranty), [docs](https://gold-api.com/docs), [FAQs](https://gold-api.com/faqs) and [pricing](https://gold-api.com/pricing) stay as already recorded; no paid/keyed/historical endpoint is added — `/history` and `/ohlc` require a key (free plan: 10 req/hour shared) and the project avoids them unless separately authorized. Serialized candles carry disclosure that they are sample-derived, not exchange OHLC and not for redistribution as exchange data. |
 | Scope guards | No cTrader code, credentials, OAuth, trading or order execution; no new provider; no broker data. |
 
 ---
@@ -759,7 +858,7 @@ New navigation section **Charting workspace** (owner-facing), keeping existing s
 
 | Area | Assessment / design rule |
 |---|---|
-| Data volume | Live polling yields 2,880 cycles/day. After 30 days: ~86,400 observations → 8,640 5m candles, 2,880 15m, 720 1h, 180 4h, 30 1D. After one year: ~105k 5m candles max. |
+| Data volume | Live polling yields up to 2,880 cycles/day, but actual stored observations, occupied 30-second slots and complete candles are lower whenever polls fail/stale/repeat or gaps occur. Reconciled local inventory at cutoff `2026-12-25T15:04:21.576181Z`: 3,900 cycles over 165,127.656256 s (1.9112 days, 3 UTC dates touched), 3,882 unique admitted observations, coverage examples `5m` 331/409 complete, `15m` 90/141, `1h` 14/37, `4h` 1/10, `1D` **0/3** (§4). Illustrative future accumulation if all polls were valid: after 30 days ~86,400 observations → 8,640 5m, 2,880 15m, 720 1h, 180 4h, 30 1D; these are upper bounds, not a completeness promise. |
 | Server aggregation | Build candles from `raw_cycles` ordered by `completed_at` (indexed). Cache per `(mode, symbol, timeframe, generation)` using the existing generation-counter cache pattern; on a new cycle, update only the forming bucket/tail. Bound response size (e.g. default last 2,000 candles, max 10,000; older range via `from`/`to` paging). Reject oversized requests. |
 | Indicator computation | Pure Python over closed candles; linear O(n) per indicator; typical request is a few hundred to a few thousand bars, so sub-millisecond-to-few-milliseconds work. Cache per `(timeframe, params, generation)`. Request extra pre-roll bars before the visible range so values are correct at the left edge. |
 | Browser rendering | Vendor library renders on canvas; cap visible candles (e.g. ≤ 2,000–3,000 bars) with pan/zoom; redraw only on new data/view change. Five timeframes are separate views (only one shown at a time); no simultaneous five-chart rendering. |
@@ -773,7 +872,8 @@ New navigation section **Charting workspace** (owner-facing), keeping existing s
 ## 14. Testing strategy
 
 1. **Unit tests (pytest, temp SQLite, no network):**
-   - Candle builder: UTC bucket boundaries for each timeframe; open/high/low/close selection; single-sample, empty bucket, gap descriptor, forming candle, duplicate/out-of-order samples, stale/failed samples, `sample-derived` labels, rejection of tick/unsupported timeframes.
+   - Candle builder: UTC bucket boundaries for each timeframe; open/high/low/close selection; single-sample, empty bucket, gap descriptor, forming candle, duplicate/out-of-order samples; **reject missing/failed endpoint, non-USD currency, wrong symbol, invalid/future/stale `updatedAt`, non-finite/non-positive price; exact-`updatedAt` deduplication must not inflate sample_count/occupied slots/coverage; missing samples must lower coverage and never be forward-filled/interpolated**; `sample-derived` labels; rejection of tick/unsupported timeframes.
+   - Read-only inventory tool (`tools/live_inventory.py`, tests `tests/test_live_inventory.py`): aggregate-only output (no raw prices), SQLite `mode=ro`, missing DB explicit failure without creating a file, cutoff exclusion, per-day overlap/nominal slots, gap bins/percentiles, usable-data-time thresholds, occupied-slot coverage and complete-bucket rules, daily completeness, endpoint/currency/price/freshness/duplicate admission, and DB immutability during read.
    - Provider interface: contract conformance for the Gold-API adapter (status, capabilities, freshness, observation/candle shapes); adapter never makes network calls.
    - Indicators: hand-computed golden vectors; warm-up counts; parameter validation; flat/zero-range/short series; per-timeframe parameter independence; removability; finite outputs.
    - Exhaustion classifier: independent of GSI (no GSI imports; changed GSI cannot move the state); states incl. `INSUFFICIENT_DATA`/`NOT_CONFIGURED`; config hash; no legacy threshold constants.
@@ -816,10 +916,10 @@ Each phase ships with tests, updated docs, a dated report, no changes to product
 1. **Design approval and permission to start Phase 1.** This document is a proposal only.
 2. **Chart library choice:** vendored TradingView Lightweight Charts v5 (Apache-2.0 + required attribution notice/link) with our own indicator and drawing layers — or prefer KLineChart (built-in indicators/overlays), or stay dependency-free with custom Canvas. This decides whether a third-party file enters `web/vendor/`.
 3. **Exhaustion classifier and thresholds:** the method and numeric cut points for OVERBOUGHT / NEUTRAL / OVERSOLD are not approved. Owner must approve a classifier (price-only, independent of GSI) and thresholds, or explicitly accept an unconfigured ring until then. Legacy 0–40/score-42 values must not be used.
-4. **Candle semantics:** confirm UTC bucket boundaries, observation time = `cycle_completed_at` (existing causal convention), sample-derived OHLC labels, `volume: null`, and the quality-flag thresholds (e.g. low-coverage fraction, sampling-gap limit, minimum samples for a usable candle).
-5. **Gap display and "usable" candle policy:** confirm that empty buckets are empty space (never filled) and whether low-quality candles should be hidden, dimmed, or shown with a warning by default.
+4. **Candle semantics and admission:** confirm UTC bucket boundaries, observation/availability time = `cycle_completed_at`, sample-derived OHLC labels, `volume: null`, `gold_usd`-only input with explicit USD/XAU payload validation, duplicate-`updatedAt` handling, source-age/future-skew limits (canonical 90 s / 5 s or stricter), and the quality-flag thresholds (low-coverage fraction, sampling-gap limit, minimum samples for a usable candle).
+5. **Gap display and "usable" candle policy:** confirm that empty buckets are empty space (never filled), missing samples reduce occupied-slot coverage, and whether low-quality/closed-but-incomplete candles should be hidden, dimmed, or shown with a warning by default.
 6. **Persistence location:** confirm browser-local persistence (IndexedDB/localStorage, mode-namespaced) with JSON export/import, or require server-side persistence (which needs a new write API, CSRF/auth review and changes to the read-only server posture).
-7. **Per-timeframe GSI reading and GSI panel downsampling:** confirm that the summary and the GSI panel use the last valid stored reading per bucket/timeframe (with timestamp) and never blend timeframes or compute a new GSI per timeframe.
+7. **Per-timeframe GSI display and scope:** confirm that the summary cards and GSI panel are **downsampled views of one stored global GSI observation**, each labelled with actual model identity/version, original observation timestamp and existing model calculation horizons (`15m`/`30m`/`60m`), never labelled timeframe-specific sentiment and never blended. Confirm whether genuinely timeframe-specific GSI models should be pursued later only through a separate approved methodology/scope (§11.5), with new data/testing/validation requirements.
 8. **Indicator defaults and computation side:** confirm the conventional default parameters in §8.1 and the server-side pure-Python indicator service (vs client-side JS computation).
 9. **Daily boundary:** UTC day (proposed, consistent with the existing system) vs another market-day definition (would need an exchange/holiday calendar, currently absent).
 10. **Scope boundary for the next stage:** written approval of a bounded phase (e.g. Phase 1 only) with explicit non-goals; GSI v1.0 and Step 0B remain separate approvals.
@@ -830,9 +930,10 @@ Each phase ships with tests, updated docs, a dated report, no changes to product
 
 ### 17.1 Risks and limitations
 
-- **Approximate candles by nature:** every candle is sample-derived from ~30-second last-price snapshots. Highs/lows can miss true extremes; opens/closes are first/last samples; no volume, bid/ask or tick data. Must stay labelled everywhere.
-- **Very limited history at launch:** 3 UTC days of live samples; 4h has ~8 candles and 1D has 3 partial candles. High-timeframe indicators and daily history only accumulate with time; no backfill is allowed.
-- **Sampling gaps:** the live store already has 9 gaps > 120 s in ~3,900 intervals; failed polls or downtime produce flagged candles and empty buckets. Indicator values across gaps depend on available bars.
+- **Approximate candles by nature:** every candle is sample-derived from ~30-second last-price snapshots. Highs/lows can miss true extremes; opens/closes are first/last admitted unique samples; no volume, bid/ask or tick data. Failed/stale/invalid/duplicate samples are excluded from OHLC and coverage and disclosed only as metadata. Must stay labelled everywhere.
+- **Very limited reconciled history at launch:** 3 UTC calendar dates touched but only **1.9112 elapsed days** (165,127.656256 s); 3,882 unique admitted observations; occupied-slot coverage yields 331/409 complete `5m`, 90/141 `15m`, 14/37 `1h`, **1/10 `4h`** and **0/3 `1D`** buckets (2 closed-but-incomplete dailies, 1 forming; no genuinely complete UTC daily candle). High-timeframe indicators and daily history only accumulate with time; no backfill is allowed.
+- **Sampling gaps:** live store has 9 cycle gaps >120 s among 3,899 intervals and 11 accepted-observation gaps >120 s among 3,881 intervals; estimated usable-data time at ≤120 s continuity is 33.234434 h (72.4554% of accepted span). Failed polls or downtime produce flagged incomplete candles and empty buckets; indicators across gaps depend on available bars and must disclose warm-up.
+- **Five-timeframe summary honesty:** the engine currently produces one global GSI observation series and supports the existing 15/30/60m model feature/outcome horizons. It does **not** produce independently validated 5m/15m/1h/4h/daily GSI models. Re-labelling downsampled global readings as timeframe-specific sentiment would misrepresent the model; the summary and panel must show model identity, original observation timestamp and actual horizons, and any genuine multi-timeframe methodology is a separate unapproved future scope (§11.5).
 - **Single provider risk:** Gold-API is an aggregator with unnamed upstreams (~30 s updates). Freshness/skew gates help but source risk stays. The cTrader adapter is future-only and unvalidated.
 - **Indicator parameter sensitivity:** defaults are conventional only; no parameter set is validated for this market or claimed profitable. Very small bar counts make indicator values unstable.
 - **Exhaustion classification:** method and thresholds are unapproved; without approval the ring is unconfigured; legacy research cannot be used to choose thresholds.
@@ -854,6 +955,7 @@ Each phase ships with tests, updated docs, a dated report, no changes to product
 7. How much history should be loaded by default (e.g. last N candles per timeframe) on a fresh open?
 8. Should indicator values on the forming candle be shown as provisional, or closed candles only?
 9. Should the 0–100 gauge's outer ring also show a legend only, or include a short reason/tooltip (e.g. reference period and class inputs) — without any numeric exhaustion score?
+10. Is a downsampled global-GSI view sufficient for the five-timeframe summary (with model identity, original timestamp and 15/30/60m horizons clearly labelled), or does the owner want to commission a separate future multi-timeframe GSI methodology (§11.5) with its own data/testing/validation scope?
 
 ---
 
@@ -861,9 +963,51 @@ Each phase ships with tests, updated docs, a dated report, no changes to product
 
 Every chart surface must display:
 
-- `Source: Gold-API.com (aggregator, ~30 s polled snapshots; not exchange-level data)`.
+- `Source: Gold-API.com (aggregator, ~30 s polled snapshots; not exchange-level data); chart input only endpoint gold_usd /price/XAU (payload currency USD)`.
 - `Candles: SAMPLE-DERIVED OHLC from periodic last-price observations — not exchange/broker OHLC; no volume`.
+- `Missing/failed/stale/duplicate samples are excluded from candles and coverage; empty buckets are gaps, never filled or interpolated`.
 - `Freshness: updated X s ago · LIVE / STALE / UNAVAILABLE / SIMULATED` (matching existing labels).
 - `Indicator defaults are conventional starting points, not trading recommendations`.
 - `GSI is directional sentiment (0–100), not a probability or trading signal. Exhaustion classification is separate from the GSI direction.`
+- `Five-timeframe summary entries are downsampled views of one stored global GSI observation (model id/version, original timestamp, feature horizons 15/30/60m); not independently calculated timeframe-specific GSI models.`
 - `LIVE` vs `SIMULATED` mode labels and the persistent simulated banner remain in force.
+
+---
+
+## 19. References (primary sources accessed 2026-12-26)
+
+These are the primary public sources used for the provider and library claims above. Access date: **2026-12-26**. Licensing summaries are not legal advice; the pinned vendored release's own `LICENSE` and `NOTICE` files must be included and re-checked at Phase 2.
+
+**Gold-API.com**
+
+| Ref | Primary source | Material claims supported |
+|---|---|---|
+| G1 | [API documentation](https://gold-api.com/docs) | Base URL `https://api.gold-api.com`; `/symbols`, `/price/<SYMBOL>` (USD default; currency suffix endpoints such as `/price/XAU/CAD`), history and OHLC endpoint documentation |
+| G2 | [FAQs](https://gold-api.com/faqs) | `/price` free with 6 requests/second; prices update every 30 s; `/history` and `/ohlc` require an API key; free plan 10 requests/hour shared between history and OHLC; `updatedAt` meaning and currency suffix support |
+| G3 | [Pricing](https://gold-api.com/pricing) | Free: real-time up to 6 req/s and 10 requests/hour to price history API **or** OHLC endpoint; Premium $10/month: unlimited requests incl. history and OHLC, minute/hour aggregations |
+| G4 | [Terms of Service](https://gold-api.com/terms) | Effective 2026-09-10; commercial use permitted; no accuracy warranty |
+| G5 | [llms.txt](https://gold-api.com/llms.txt) | `updatedAt` is last-fetch ISO UTC; ~30 s price update cadence, 30 s client cache guidance, 6 req/s limit, UTC history groupings |
+
+**TradingView Lightweight Charts (evaluated release v5.4.0)**
+
+| Ref | Primary source | Material claims supported |
+|---|---|---|
+| L1 | [Repository](https://github.com/tradingview/lightweight-charts) · [v5.4.0 release](https://github.com/tradingview/lightweight-charts/releases/tag/v5.4.0) | Evaluated release/version |
+| L2 | [LICENSE v5.4.0](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/LICENSE) · [NOTICE v5.4.0](https://github.com/tradingview/lightweight-charts/blob/v5.4.0/NOTICE) | Apache-2.0 licence and required TradingView attribution notice/link |
+| L3 | [Docs](https://tradingview.github.io/lightweight-charts/docs) · [API reference](https://tradingview.github.io/lightweight-charts/docs/api) | Pan/zoom (`handleScroll`/`handleScale`), crosshair, time/price scales and series APIs |
+| L4 | [Panes](https://tradingview.github.io/lightweight-charts/docs/panes) · [Plugins/primitives intro](https://tradingview.github.io/lightweight-charts/docs/plugins/intro) · [Plugins index](https://tradingview.github.io/lightweight-charts/plugins) | v5 panes, custom series/primitives; no built-in standard indicators or drawing tools observed in docs |
+
+**KLineChart (evaluated release v10.1.1)**
+
+| Ref | Primary source | Material claims supported |
+|---|---|---|
+| K1 | [Repository](https://github.com/klinecharts/KLineChart) · [v10.1.1 release](https://github.com/klinecharts/KLineChart/releases/tag/v10.1.1) · [LICENSE](https://github.com/klinecharts/KLineChart/blob/main/LICENSE) | Evaluated release/version; Apache-2.0 |
+| K2 | [Quick start](https://klinecharts.com/en-US/guide/quick-start) · [Indicator guide](https://klinecharts.com/en-US/guide/indicator) · [Overlay guide](https://klinecharts.com/en-US/guide/overlay) | Candle, pan/zoom, crosshair, panes; built-in indicators incl. MA/EMA/SMA/BOLL/MACD/RSI/KDJ/DMI; built-in straight/segment/price-line overlays; Pro link |
+| K3 | [Pro docs](https://pro.klinecharts.com/en-US) | Additional Pro features are separate; not required for the evaluated open-source alternative |
+
+**TradingView Advanced Charts / Charting Library (rejected on licensing)**
+
+| Ref | Primary source | Material claims supported |
+|---|---|---|
+| T1 | [Product page](https://www.tradingview.com/advanced-charts/) · [Documentation](https://www.tradingview.com/charting-library-docs/) | Proprietary product and official distribution channel |
+| T2 | [Quick start](https://www.tradingview.com/charting-library-docs/latest/quick-start) | Library is not redistributable and is prohibited from use in public repositories; free-offering/agreement restrictions apply |

@@ -1,7 +1,7 @@
 # GSI Step 0A — Data Source Register
 
 **Project:** GSI Step 0A — browser-based intraday Gold Sentiment Index feasibility prototype
-**Register date:** 2026-12-24 (discovery and verification 2026-12-23 to 2026-12-24 UTC)
+**Register date:** 2026-12-24 (discovery and verification 2026-12-23 to 2026-12-24 UTC); updated 2026-12-26 for charting-workspace audit wording on key-gated Gold-API history/OHLC (free-tier vs Premium limits)
 **Scope:** free, keyless, publicly accessible sources only. No paid subscriptions, no broker/OAuth credentials, no access-control bypass, and no trading integration.
 **Live mirror of most of this register:** `GET /api/sources` (assembled from `gsi/providers.py`, `gsi/context.py` and the active configs).
 
@@ -21,7 +21,7 @@ This register records what is used, what is explicitly context-only, what was re
 |---|---|---|---|
 | **Synthetic USD basket** | Official ICE U.S. Dollar Index formula applied to the six live per-USD FX rates in the same cycle: `50.14348112 × EURUSD^(−0.576) × USDJPY^(0.136) × GBPUSD^(−0.119) × USDCAD^(0.091) × USDSEK^(0.042) × USDCHF^(0.036)` | `XAU/EUR`, `XAU/GBP`, `XAU/JPY`, `XAU/CAD`, `XAU/CHF`, `XAU/SEK` | Always labelled **“Synthetic USD basket — not official ICE DXY.”** No ICE quote is fetched or redistributed. Formula attribution: ICE USDX FAQ, `https://www.ice.com/publicdocs/USDX_FAQ.pdf` (documentation reference only; fetched as methodology research, not as live data). |
 
-**Why no pre-seeded minute history:** Gold-API minute/hour OHLC history is key/premium-gated. That gate was not bypassed and no paid key was used. The prototype therefore accumulates its intraday history only through its own live 30-second polling. The first ~150 cycles (about 75 minutes) are warm-up during which every score is suppressed (`insufficient_baseline`) until 60-minute returns exist and 30 strictly prior valid subfeature observations exist per factor. The baseline rolls continuously across session classes, so session transitions do not restart warm-up.
+**Why no pre-seeded minute history:** Gold-API `/history` and `/ohlc` require an API key (not exclusively paid: the free plan includes 10 requests/hour shared between the price-history API and the OHLC endpoint, while Premium at $10/month offers unlimited history/OHLC with minute/hour aggregations — see `https://gold-api.com/faqs` and `https://gold-api.com/pricing`, accessed 2026-12-26). That gate was not bypassed and no key was used. The prototype therefore accumulates its intraday history only through its own live 30-second polling. The first ~150 cycles (about 75 minutes) are warm-up during which every score is suppressed (`insufficient_baseline`) until 60-minute returns exist and 30 strictly prior valid subfeature observations exist per factor. The baseline rolls continuously across session classes, so session transitions do not restart warm-up.
 
 **Live cycle quality checks (config-driven):** each required endpoint must be finite and positive, source age ≤ 90 s relative to the cycle evaluation instant, within-cycle source skew ≤ 5 s, cross-endpoint skew ≤ 5 s, anchors within 90 s of their cutoffs, no gaps > 120 s between window anchors, returns within sanity limits, and each subfeature needs 30 prior baseline samples pooled across sessions. Failures suppress the whole model score; nothing is imputed or back-filled. See `specifications/GSI-browser-prototype-methodology.md`.
 
@@ -70,7 +70,7 @@ Discovery was performed only through ordinary HTTP requests and public documenta
 | **Deriv public WebSocket** | Live gold / FX ticks | Rejected. No USDSEK coverage for the synthetic USD basket and terms/redistribution were unclear for this use. Not connected by the prototype. |
 | **BLS schedule pages** | CPI / NFP event dates | Returned HTTP 403. Not bypassed. Disclosed as `UNAVAILABLE` calendar gap. |
 | **ICE official DXY quote feed** | Direct dollar index | Not used. Index quote redistribution is licensed; only the public methodology formula is applied to our synthetic basket and labelled as not official DXY. |
-| **Gold-API minute/hour history** | Warm-start intraday history | Key/premium-gated. Not requested with credentials and not bypassed; history is accumulated by live polling only. |
+| **Gold-API minute/hour history** | Warm-start intraday history | Key-gated: `/history` and `/ohlc` require an API key. Free plan allows 10 requests/hour shared between price history and OHLC; Premium ($10/month) is unlimited. Not requested with credentials and not bypassed; the project avoids key-gated endpoints unless separately authorized, so history is accumulated by live polling only. |
 
 ---
 
