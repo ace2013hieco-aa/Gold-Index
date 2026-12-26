@@ -46,6 +46,25 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 
 ---
 
+## Owner-requested future scope — Integrated candlestick charting workspace (design proposal only; NOT approved; NOT started)
+
+**Status:** Design proposal delivered 2026-12-26. **NOT approved. NOT started.** This entry records scope/design only; Step 0A remains pending owner review and NOT approved, and no implementation phase is authorized.
+
+| Item | Status | Where |
+|---|---|---|
+| Technical design proposal: XAUUSD candlestick workspace (exactly 5m/15m/1h/4h/1D; no tick charts), provider abstraction (Gold-API snapshot adapter now; future cTrader adapter design-only, never connected), sample-derived candle assessment, standard indicators (SMA/EMA/MACD/ADX/RSI/Stochastic/ATR/Bollinger), 4 drawing tools shared across timeframes, versioned workspace persistence, independent exhaustion ring on the existing GSI gauge, GSI history panel following the timeframe, five-timeframe separate summary, security/performance/testing/phased plan | Design proposal only — pending owner review | `specifications/charting-workspace.md`; dated report `reports/2026-12-26-charting-workspace-design.md` |
+
+Key findings recorded by the proposal:
+- The current Gold-API collector supplies periodic last-price snapshots (~30 s polled) only. It does **not** supply genuine OHLC, volume, bid/ask or tick data. Candles would be **sample-derived** and must be labelled as such.
+- Historical availability at design time is short (local live store: 3,900 cycles over 2026-12-23T17:12Z–2026-12-25T15:04Z; ≈ 32.5 h with 9 gaps > 120 s): 5m ≈ 390 possible buckets, 1h ≈ 32, 4h ≈ 8, 1D = 3 partial UTC days. No backfill is permitted.
+- Recommended library: locally vendored TradingView Lightweight Charts v5 (Apache-2.0 with required attribution notice/link) with own pure-Python indicators and own time/price drawing model; KLineChart is the main alternative; TradingView Advanced Charts is rejected (licence prohibits public repositories); custom Canvas is the fallback. Owner decision required.
+- Exhaustion overbought/oversold classification must be price-only and independent of the GSI score; method and thresholds are unapproved. The legacy 0–40 bucket and score-42 observation are not used.
+- No server write path is proposed for the initial workspace: persistence would be browser-local, versioned and mode-isolated, with export/import. Server-side persistence requires separate approval.
+
+**Nothing in this scope is approved, promised or started.** Implementation requires the owner's explicit written decision on the open items in §16 of the specification and a separate bounded scope approval.
+
+---
+
 ## Exit gates before any further GSI work
 
 No Step 0B, factor expansion, weight finalization or v1.0 approval should occur until the owner explicitly reviews Step 0A outputs and signs off on each gate below (proposed; not yet approved):
@@ -92,4 +111,5 @@ Any future stage must ship with: versioned configs, updated methodology/source r
 | 2026-12-25 | Commit a small verified SIMULATED sample archive (`data/sample/daily/2026-12-23/`); keep generated live/simulated archive trees gitignored and never auto-deleted | Provide visible proof of format/checksums without committing personal live research state or 100+ MB runtime archives |
 | 2026-12-25 | Permanent daily research archive completed and verified within Step 0A; no remote configured, nothing pushed at that time (superseded: origin later configured and commits through 2026-12-26 pushed) | Deliverable requested inside Step 0A; `git remote -v` was empty on 2026-12-25 so no push was possible then |
 | 2026-12-25 | Adversarial audit continuations added: CRITICAL 3A/3B, MAJOR 6–9, full suite re-run, dated report | Corrections and evidence added for independent review; Step 0A not approved by this work |
+| 2026-12-26 | Recorded owner-requested future charting-workspace scope as a design proposal only (not approved, not started) | Owner requested a technical design for an integrated XAUUSD candlestick workspace; deliverable is documentation only, Step 0A remains pending review, and all open decisions are listed in the specification |
 | 2026-12-26 | Fixed MAJOR 6–9 and CRITICAL 3B per audit: isolated SIMULATED archive benchmark phases; effective observation timing vs bucket-start labels; block-bootstrap sensitivity replacing Wilson columns in generated outputs; strict aware ISO-8601 timestamp parsing; reproducible Docker simulated persistence/image-exclusion scripts run | Defects reproduced and regression-tested; original CSV absent so historical outputs remain legacy/unvalidated; container live TLS blocked; Step 0A remains unapproved pending owner review |
