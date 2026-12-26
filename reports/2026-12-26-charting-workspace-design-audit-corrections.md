@@ -82,7 +82,7 @@ python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:
 python -m pytest tests/test_live_inventory.py -q --tb=short
 ```
 
-If `runtime/live.sqlite3` is absent, the tool exits 2 with an explicit message and creates nothing; measured-history figures must then be withdrawn rather than replaced with simulated/demo data.
+If `runtime/live.sqlite3` is absent, the tool exits 2 with an explicit message and creates nothing; measured-history figures must then be withdrawn rather than replaced with simulated/demo data. **Addendum (same date):** the tool now also requires the database's own stored `meta.mode == 'LIVE'` and rejects `SIMULATED`/missing/invalid metadata; see §7.
 
 ---
 
@@ -121,6 +121,8 @@ These are public-source summaries, not legal advice; pinned vendored release fil
 | Documentation link/path validation | Existing repository paths resolve; primary-source URLs checked; proposed future code paths remain clearly labelled proposal-only |
 | Runtime DB safety | `runtime/live.sqlite3` opened read-only and unchanged; no raw price emitted in tool output |
 
+**Later same-day addendum (§7):** after the additional adversarial audit finding on LIVE/SIMULATED isolation, the inventory helper now requires the database's own stored `meta.mode == 'LIVE'` before reading any rows. Inventory tests are now **54 passed** and the full pytest suite is **253 passed, 88 subtests passed**; unittest runner remains **Ran 174 tests, OK**. Reconciliation figures above are unchanged. See §7 and `reports/2026-12-26-charting-workspace-live-inventory-mode-isolation-correction.md`.
+
 ---
 
 ## 6. Remaining limitations and owner decisions
@@ -144,3 +146,27 @@ These are public-source summaries, not legal advice; pinned vendored release fil
 7. Indicator defaults, server-side pure-Python computation, daily UTC boundary.
 
 **Step 0A remains pending owner review and is NOT approved. Nothing in the charting-workspace scope is approved, promised or started.**
+
+---
+
+## 7. Addendum — additional dated correction (2026-12-26): LIVE/SIMULATED stored-mode isolation
+
+**Baseline for this addendum:** commit `5a125cbabd382f57f304c558bbf66283e6c6b245` on `main` (the original audit-correction commit containing the baseline four-defect correction and the inventory helper).
+
+**Additional adversarial audit finding:** `tools/live_inventory.py`'s `load_live_cycles()` opened any supplied `--db` path in SQLite `mode=ro` and selected `raw_cycles` without verifying the database's own stored mode metadata. Because the CLI accepts an arbitrary `--db` path, an operator could pass `runtime/simulated.sqlite3` (which stores `meta.mode = 'SIMULATED'`) and the helper would process simulated observations as if they were real live observations, violating the project's strict LIVE/SIMULATED isolation. Relying on the filename or the caller's claim was not acceptable.
+
+**Resolution applied:**
+
+1. Added a pure fail-closed validator `validate_stored_mode(value)` in `tools/live_inventory.py`: returns only when the stored value is exactly the string `LIVE`; raises `InventoryError` for `SIMULATED`, missing/`None`, empty, wrong-case, whitespace-padded, non-string, unknown or malformed values.
+2. Hardened `load_live_cycles()` so that, before selecting any `raw_cycles` row, it (a) checks the database has a `meta` table, (b) reads `meta.mode`, (c) rejects a missing row or multiple mode rows, and (d) validates the single stored value with `validate_stored_mode()`. The supplied filename/path is never consulted as evidence of mode.
+3. Both the validator and loader keep SQLite in read-only URI mode (`mode=ro`) with `PRAGMA query_only = ON`; the database is never initialized, migrated, repaired, created or modified on either success or rejection.
+4. Failures raise `InventoryError` and the CLI exits 2 with an explicit stderr message (naming the database and stored-mode requirement), prints nothing to stdout, and produces no report. Error text never contains raw prices.
+5. Success output records `source_database.stored_mode = "LIVE"` and `stored_mode_source = "meta.mode"`; the JSON policy block states the required stored mode and that the filename/path is not trusted.
+6. Updated existing temporary SQLite fixtures in `tests/test_live_inventory.py` to include valid `LIVE` metadata (no weakening of the guard), and added 25 regression tests covering: pure validator accept/reject cases; a LIVE-labelled DB succeeds even if named `simulated.sqlite3`; a SIMULATED DB is rejected even if named `live.sqlite3`; missing `meta` table; missing `meta.mode` row; unrecognized mode values; duplicate mode rows; CLI rejection with exit 2, empty stdout and no raw-price leakage; rejected DB byte-hash/entries unchanged; missing DB never created; and actual `runtime/simulated.sqlite3` rejected through `--db`.
+7. Updated `README.md`, `REVIEWER_GUIDE.md`, `specifications/charting-workspace.md` §§2.6, 4, 14, `ROADMAP.md` (record of this correction only; status unchanged), `reports/2026-12-26-charting-workspace-design.md`, and created `reports/2026-12-26-charting-workspace-live-inventory-mode-isolation-correction.md`.
+
+**Evidence:** the local gitignored stores self-identify as `runtime/live.sqlite3` → `meta.mode = LIVE` and `runtime/simulated.sqlite3` → `meta.mode = SIMULATED`; the helper now accepts only the former's stored mode and rejects the latter when passed via `--db` (regression test covers this and preserves both files byte-for-byte).
+
+**Verification after the addendum:** inventory tests **54 passed**; full pytest **253 passed, 88 subtests passed**; unittest runner **Ran 174 tests, OK**; `git diff --check` clean; LIVE/SIMULATED isolation and DB immutability checks pass; reconciled live inventory figures are unchanged (no calculation defect was involved); no chart implementation, GSI model/weight/scoring/config change, schema/collector change, new data source or runtime DB commit.
+
+**Status:** Step 0A remains pending owner review and is **NOT approved**. No implementation phase has started.

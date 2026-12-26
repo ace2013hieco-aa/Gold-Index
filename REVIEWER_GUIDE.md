@@ -23,9 +23,9 @@ Runtime needs only Python 3.12 standard library, SQLite and a browser. No pip in
 | `gsi/archive.py` | Permanent daily archive: UTC day folders (`data/daily/`, `data/simulated/daily/`), lifecycle, checksums, revisions/audit, verification, regeneration, read-only day access and matched comparisons. |
 | `configs/*.json` | Versioned model parameters (weights, gates, smoothing, horizons). Config hash is tracked. |
 | `web/index.html`, `web/app.js`, `web/styles.css` | Vanilla JS dashboard. `app.js` holds the chart, interaction and tooltip code. |
-| `tests/` | 228 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
+| `tests/` | 253 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
 | `tools/ui_smoke.py`, `tools/ui_chart_check.py`, `tools/ui_archive_check.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke, chart and historical-archive checks, screenshot capture. |
-| `tools/live_inventory.py` | Read-only, aggregate-only live-store inventory (SQLite `mode=ro`, no raw prices, no writes/DB creation); 29 tests in `tests/test_live_inventory.py`; usage in README and `specifications/charting-workspace.md` §4. |
+| `tools/live_inventory.py` | Read-only, aggregate-only inventory strictly for databases whose own stored `meta.mode` is `LIVE` (filename never trusted; `SIMULATED`/missing/unknown/malformed rejected with exit 2 and no report; SQLite `mode=ro`, no raw prices, no writes/DB creation); 54 tests in `tests/test_live_inventory.py`; usage in README and `specifications/charting-workspace.md` §4. |
 | `tools/verify_archive.py` | Verifies any archive folder, including the committed sample `data/sample/daily/2026-12-23/`. |
 | `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, dated reports, roadmap, source register. |
 | `exports/`, `screenshots/`, `data/sample/` | Generated CSV/JSON exports, dashboard and archive captures, verified SIMULATED sample archive. |
@@ -48,7 +48,7 @@ Gold-API.com (8 endpoints)
 
 - Two models run independently: a Free-Data Composite (gold 0.60, synthetic USD basket 0.25, silver 0.15) and a Gold Momentum Baseline (gold 1.00).
 - Every read endpoint is side-effect free: no fetching, no writes, no outcome resolution. The collector or an explicit CLI write refreshes caches.
-- Live and simulated modes use separate SQLite stores, separate exports and separate daily archive trees (`data/daily/` vs `data/simulated/daily/`). Simulated data cannot enter live.
+- Live and simulated modes use separate SQLite stores, separate exports and separate daily archive trees (`data/daily/` vs `data/simulated/daily/`). Simulated data cannot enter live. The read-only inventory helper additionally requires the selected database's own stored `meta.mode` to be exactly `LIVE`; it never trusts the filename and rejects `SIMULATED`, missing, unknown or malformed mode metadata.
 - Daily archives are deterministic exports of committed SQLite records with lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; finalized days are immutable (changes go to audited `_revisions/`), and the dashboard's Historical archive section reads archive files only.
 - When any quality gate fails, the score is suppressed and the line breaks. Nothing is interpolated.
 
@@ -73,7 +73,8 @@ python tools/ui_archive_check.py http://127.0.0.1:8770/ sim runtime/screens
 # Verify a daily archive folder (sample included)
 python tools/verify_archive.py data/sample/daily/2026-12-23
 
-# Optional read-only aggregate live-store inventory (no raw prices; no writes)
+# Optional read-only aggregate live-store inventory
+# (stored meta.mode must be LIVE; no raw prices; no writes)
 python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:04:21.576181Z --details "4h,1D"
 ```
 

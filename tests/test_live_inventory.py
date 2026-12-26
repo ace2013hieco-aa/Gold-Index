@@ -26,6 +26,29 @@ def iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def init_test_db(
+    path: Path,
+    *,
+    mode: str | None = "LIVE",
+    include_meta_table: bool = True,
+    raw_cycles: bool = True,
+) -> None:
+    """Create a small test DB; ``meta.mode`` is stored exactly as given."""
+    conn = sqlite3.connect(path)
+    try:
+        if include_meta_table:
+            conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            if mode is not None:
+                conn.execute("INSERT INTO meta(key, value) VALUES ('mode', ?)", (mode,))
+        if raw_cycles:
+            conn.execute(
+                "CREATE TABLE raw_cycles (id INTEGER PRIMARY KEY, completed_at TEXT NOT NULL, payload TEXT NOT NULL)"
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def make_cycle(
     completed: datetime,
     *,
@@ -469,10 +492,8 @@ def test_missing_database_is_explicit_and_not_created(tmp_path: Path, capsys) ->
 
 def test_cli_json_and_database_read_only(tmp_path: Path, capsys) -> None:
     db_path = tmp_path / "live.sqlite3"
+    init_test_db(db_path, mode="LIVE")
     conn = sqlite3.connect(db_path)
-    conn.execute(
-        "CREATE TABLE raw_cycles (id INTEGER PRIMARY KEY, completed_at TEXT NOT NULL, payload TEXT NOT NULL)"
-    )
     price = 5234.567891234
     for i in range(3):
         completed = BASE + timedelta(seconds=10 + 30 * i)
@@ -505,12 +526,18 @@ def test_cli_json_and_database_read_only(tmp_path: Path, capsys) -> None:
     assert report["observations"]["unique_accepted"] == 3
     assert "5234.567891234" not in out
     assert report["source_database"]["sqlite_uri_mode"] == "ro"
+    assert report["source_database"]["stored_mode"] == "LIVE"
+    assert report["source_database"]["stored_mode_source"] == "meta.mode"
+    assert report["source_database"]["query_only"] is True
+    assert report["policy"]["required_stored_mode"] == "LIVE"
+    assert report["policy"]["stored_mode_source"] == "meta.mode"
 
     # Text mode also works and never prints the price.
     code = li.main(["--db", str(db_path), "--cutoff", cutoff])
     assert code == 0
     text = capsys.readouterr().out
     assert "aggregate metadata only" in text
+    assert "stored mode LIVE from meta.mode" in text
     assert "5234.567891234" not in text
     assert "Daily completeness:" in text
 
@@ -529,6 +556,222 @@ def test_invalid_arguments_raise_or_exit_2(tmp_path: Path, capsys) -> None:
     code = li.main(["--db", str(tmp_path / "missing.sqlite3"), "--cutoff", "bad"])
     assert code == 2
     assert "error:" in capsys.readouterr().err
+
+
+# --- LIVE/SIMULATED stored-mode isolation -----------------------------------
+
+RAW_PRICE = 5999.123456789
+
+
+def add_test_cycle(path: Path, price: float = RAW_PRICE) -> None:
+    cycle = make_cycle(BASE, price=price, row_id=1)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            "INSERT INTO raw_cycles(id, completed_at, payload) VALUES (?, ?, ?)",
+            (1, cycle["completed_at"], json.dumps(cycle["payload"])),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    "bad_mode",
+    ["SIMULATED", "simulated", "live", " LIVE", "LIVE ", "", "TEST", "UNKNOWN", 0, 1, True],
+)
+def test_validate_stored_mode_rejects_everything_except_exact_live(bad_mode: object) -> None:
+    assert li.validate_stored_mode("LIVE") == "LIVE"
+    with pytest.raises(li.InventoryError):
+        li.validate_stored_mode(bad_mode)
+
+
+def test_validate_stored_mode_rejects_missing_value() -> None:
+    with pytest.raises(li.InventoryError) as exc_info:
+        li.validate_stored_mode(None)
+    assert "missing" in str(exc_info.value)
+    assert "filename/path is not trusted" in str(exc_info.value)
+
+
+def test_live_db_accepted_and_simulated_db_rejected_regardless_of_filename(
+    tmp_path: Path,
+) -> None:
+    # The database's own stored meta.mode is authoritative, never its filename.
+    live_named_simulated = tmp_path / "simulated.sqlite3"
+    init_test_db(live_named_simulated, mode="LIVE")
+    add_test_cycle(live_named_simulated)
+    assert len(li.load_live_cycles(live_named_simulated)) == 1
+
+    simulated_named_live = tmp_path / "live.sqlite3"
+    init_test_db(simulated_named_live, mode="SIMULATED")
+    add_test_cycle(simulated_named_live)
+    with pytest.raises(li.InventoryError) as exc_info:
+        li.load_live_cycles(simulated_named_live)
+    assert "SIMULATED" in str(exc_info.value)
+    assert "meta.mode" in str(exc_info.value)
+    assert str(RAW_PRICE) not in str(exc_info.value)
+
+
+def test_simulated_database_is_rejected_by_cli_without_report_or_modification(
+    tmp_path: Path, capsys
+) -> None:
+    db_path = tmp_path / "simulated.sqlite3"
+    init_test_db(db_path, mode="SIMULATED")
+    add_test_cycle(db_path)
+    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
+    before_entries = sorted(p.name for p in tmp_path.iterdir())
+
+    with pytest.raises(li.InventoryError) as exc_info:
+        li.build_report(db_path)
+    assert "SIMULATED" in str(exc_info.value)
+
+    code = li.main(["--db", str(db_path), "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "error:" in captured.err
+    assert "SIMULATED" in captured.err
+    assert "only exact stored mode 'LIVE' is accepted" in captured.err
+    assert str(RAW_PRICE) not in captured.err
+    assert str(RAW_PRICE) not in captured.out
+
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before_hash
+    assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+
+
+def test_database_without_meta_table_is_rejected(tmp_path: Path, capsys) -> None:
+    db_path = tmp_path / "no-meta.sqlite3"
+    init_test_db(db_path, include_meta_table=False)
+    add_test_cycle(db_path)
+    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
+    before_entries = sorted(p.name for p in tmp_path.iterdir())
+
+    code = li.main(["--db", str(db_path)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "no meta table" in captured.err
+    assert str(RAW_PRICE) not in captured.err
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before_hash
+    assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+
+
+def test_database_without_meta_mode_row_is_rejected(tmp_path: Path, capsys) -> None:
+    db_path = tmp_path / "no-mode.sqlite3"
+    init_test_db(db_path, mode=None)
+    add_test_cycle(db_path)
+    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
+    before_entries = sorted(p.name for p in tmp_path.iterdir())
+
+    code = li.main(["--db", str(db_path), "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "meta.mode is missing" in captured.err
+    assert str(RAW_PRICE) not in captured.err
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before_hash
+    assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+
+
+@pytest.mark.parametrize("mode", ["TEST", "live", " LIVE", "UNKNOWN", ""])
+def test_database_with_unrecognized_mode_is_rejected(
+    tmp_path: Path, capsys, mode: str
+) -> None:
+    db_path = tmp_path / "unknown-mode.sqlite3"
+    init_test_db(db_path, mode=mode)
+    add_test_cycle(db_path)
+    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
+    before_entries = sorted(p.name for p in tmp_path.iterdir())
+
+    code = li.main(["--db", str(db_path), "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "invalid/unrecognized" in captured.err
+    assert str(RAW_PRICE) not in captured.err
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before_hash
+    assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+
+
+def test_database_with_duplicate_mode_rows_is_rejected(tmp_path: Path, capsys) -> None:
+    # Malformed meta schema with two mode rows: fail closed, never pick one.
+    db_path = tmp_path / "dup-mode.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE meta (key TEXT, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta(key, value) VALUES ('mode', 'LIVE')")
+        conn.execute("INSERT INTO meta(key, value) VALUES ('mode', 'LIVE')")
+        conn.execute(
+            "CREATE TABLE raw_cycles (id INTEGER PRIMARY KEY, completed_at TEXT NOT NULL, payload TEXT NOT NULL)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    add_test_cycle(db_path)
+    before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
+
+    code = li.main(["--db", str(db_path), "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "malformed" in captured.err
+    assert str(RAW_PRICE) not in captured.err
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before_hash
+
+
+def test_rejected_mode_check_never_creates_database(tmp_path: Path, capsys) -> None:
+    missing = tmp_path / "simulated.sqlite3"
+    code = li.main(["--db", str(missing), "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "not found" in captured.err
+    assert not missing.exists()
+
+
+SIMULATED_DB = ROOT / "runtime" / "simulated.sqlite3"
+
+
+@pytest.mark.skipif(
+    not SIMULATED_DB.is_file(), reason="local gitignored runtime/simulated.sqlite3 not present"
+)
+def test_runtime_simulated_database_arg_is_rejected(capsys) -> None:
+    before_hash = hashlib.sha256(SIMULATED_DB.read_bytes()).hexdigest()
+    before_entries = sorted(p.name for p in SIMULATED_DB.parent.iterdir())
+    code = li.main(
+        [
+            "--db",
+            str(SIMULATED_DB),
+            "--cutoff",
+            "2026-12-25T15:04:21.576181Z",
+            "--details",
+            "4h,1D",
+            "--json",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "SIMULATED" in captured.err
+    assert "meta.mode" in captured.err
+    assert hashlib.sha256(SIMULATED_DB.read_bytes()).hexdigest() == before_hash
+    assert sorted(p.name for p in SIMULATED_DB.parent.iterdir()) == before_entries
+
+
+def test_live_database_mode_metadata_reported_after_success(tmp_path: Path) -> None:
+    db_path = tmp_path / "labelled-live.sqlite3"
+    init_test_db(db_path, mode="LIVE")
+    add_test_cycle(db_path)
+    report = li.build_report(db_path, cutoff=iso(BASE + timedelta(seconds=30)))
+    assert report["source_database"]["stored_mode"] == "LIVE"
+    assert report["source_database"]["stored_mode_source"] == "meta.mode"
+    assert report["observations"]["unique_accepted"] == 1
+    assert report["policy"]["required_stored_mode"] == "LIVE"
+    assert report["policy"]["stored_mode_source"] == "meta.mode"
+    # Stored mode is reported, never the raw price.
+    serialized = json.dumps(report)
+    assert str(RAW_PRICE) not in serialized
+    assert "LIVE" in serialized
 
 
 @pytest.mark.skipif(not LIVE_DB.is_file(), reason="local gitignored runtime/live.sqlite3 not present")

@@ -24,7 +24,7 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, **Historical research archive**, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Permanent daily archive:** automatic UTC day folders `data/daily/YYYY-MM-DD/` (live) and `data/simulated/daily/YYYY-MM-DD/` (simulated), each with raw data, factor observations, GSI snapshots, forward outcomes, source health, frozen configuration, manifest and SHA-256 checksums; lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; audited revisions; deterministic regeneration from SQLite.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`; per-day archive exports (CSV/JSON/ZIP).
-- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 228 pytest tests (plus 88 subtests; 174 unittest cases), read-only aggregate live-inventory helper (`tools/live_inventory.py`, 29 tests), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
+- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 253 pytest tests (plus 88 subtests; 174 unittest cases), read-only aggregate live-inventory helper (`tools/live_inventory.py`, 54 tests), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -205,7 +205,7 @@ Storage details, record IDs, finalization rules, API routes and **restore/access
 
 ### Read-only live inventory (aggregate metadata)
 
-`tools/live_inventory.py` is a read-only, stdlib-only inventory helper for the local live store. It opens SQLite with `mode=ro` and `PRAGMA query_only=ON`, never creates or writes a database, and prints **aggregate metadata only — never raw prices**. It groups **admitted unique `gold_usd` observations** (`symbol == "XAU"`, `currency == "USD"`, finite positive price, valid `updatedAt` within the canonical future-skew/staleness bounds, deduplicated by exact source timestamp, bucketed by `cycle_completed_at`) into real UTC buckets, reports occupied 30-second slot coverage, complete vs partial/forming buckets, gap bins, source age and estimated usable-data time. A bucket is complete only when closed at the cutoff and all nominal 30-second slots are occupied; there are no forward-fill or interpolation claims.
+`tools/live_inventory.py` is a read-only, stdlib-only inventory helper for databases whose **own stored `meta.mode` is exactly `LIVE`**. It opens SQLite with `mode=ro` and `PRAGMA query_only=ON`, never creates or modifies a database, and prints **aggregate metadata only — never raw prices**. Before selecting any rows it reads the database's own `meta` table and requires `meta.mode == "LIVE"`; the supplied filename/path is never trusted, so a `SIMULATED` database (including `runtime/simulated.sqlite3`), a database with no `meta` table or no `meta.mode` row, and any unknown, malformed or invalid mode value are rejected fail-closed with exit code 2 and no report. It groups **admitted unique `gold_usd` observations** (`symbol == "XAU"`, `currency == "USD"`, finite positive price, valid `updatedAt` within the canonical future-skew/staleness bounds, deduplicated by exact source timestamp, bucketed by `cycle_completed_at`) into real UTC buckets, reports occupied 30-second slot coverage, complete vs partial/forming buckets, gap bins, source age and estimated usable-data time. A bucket is complete only when closed at the cutoff and all nominal 30-second slots are occupied; there are no forward-fill or interpolation claims.
 
 ```sh
 # Reconciled live inventory at the reported cutoff (aggregate figures only)
@@ -218,7 +218,7 @@ python tools/live_inventory.py --db runtime/live.sqlite3 --cutoff 2026-12-25T15:
 python -m pytest tests/test_live_inventory.py -q --tb=short
 ```
 
-Optional flags: `--max-source-age` (default 90 s), `--gap-threshold` (default 120 s), `--usable-threshold` (default 120 s), `--details "none"` or a quoted comma list (default `1D`). If `runtime/live.sqlite3` is absent, the tool exits 2 with an explicit message and computes nothing — measured-history figures must not be replaced with simulated/demo data. Definitions and the reconciled evidence are in [`specifications/charting-workspace.md`](specifications/charting-workspace.md) §§2.6, 4 and [`reports/2026-12-26-charting-workspace-design-audit-corrections.md`](reports/2026-12-26-charting-workspace-design-audit-corrections.md).
+Optional flags: `--max-source-age` (default 90 s), `--gap-threshold` (default 120 s), `--usable-threshold` (default 120 s), `--details "none"` or a quoted comma list (default `1D`). If the database is absent, is not labelled `LIVE` in its own stored `meta.mode`, lacks that metadata, or has an invalid/malformed mode, the tool exits 2 with an explicit message, writes nothing to stdout and computes nothing — measured-history figures must not be replaced with simulated/demo data. Definitions and the reconciled evidence are in [`specifications/charting-workspace.md`](specifications/charting-workspace.md) §§2.6, 4, [`reports/2026-12-26-charting-workspace-design-audit-corrections.md`](reports/2026-12-26-charting-workspace-design-audit-corrections.md) and [`reports/2026-12-26-charting-workspace-live-inventory-mode-isolation-correction.md`](reports/2026-12-26-charting-workspace-live-inventory-mode-isolation-correction.md).
 
 ---
 
@@ -234,7 +234,7 @@ Configs carry weights, direction, subfeature windows/weights/scale floors/sanity
 ## Tests, browser QA and screenshots
 
 ```sh
-# 228 pytest tests + 88 subtests (temp stores only; no network required)
+# 253 pytest tests + 88 subtests (temp stores only; no network required)
 python -m pytest tests/ -q --tb=short
 # Equivalent stdlib runner: 174 unittest test cases
 python -m unittest discover -s tests -t . -p 'test_*.py'
@@ -273,7 +273,7 @@ python tools/ui_archive_check.py http://127.0.0.1:8765/ live runtime/screens
 
 `tools/ui_archive_check.py` exits 1 on any failed check. It prints `SKIP` for the archive checks when the server has no archived day yet (use `--require-archive` to make that a failure).
 
-Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. `tests/test_archive.py` covers automatic daily folders, UTC date rollover, continuous writing, interruption recovery, idempotent export/no duplicates, manifest consistency, SHA-256 verification, corruption detection, regeneration, outcomes crossing midnight, provisional-to-finalized lifecycle, historical dashboard selection/read-only/config preservation, and live/simulated archive isolation. No test touches the real network; the running live collector is independent.
+Tests cover config validation, time/DST/session logic, causal normalization and factor invariants, quality gates and suppression (including future-timestamp rejection and required-set freshness), smoothing, outcomes/freeze/tolerance, evidence/Spearman/buckets/ablation, persistence/incremental snapshots/outcome invalidation/cache invalidation, data-mode isolation and rejection of simulated data from live imports, context parsing/cache-only reads, CSV formula-injection neutralization, exports, CLI and read-only HTTP API/security headers/method handling. `tests/test_archive.py` covers automatic daily folders, UTC date rollover, continuous writing, interruption recovery, idempotent export/no duplicates, manifest consistency, SHA-256 verification, corruption detection, regeneration, outcomes crossing midnight, provisional-to-finalized lifecycle, historical dashboard selection/read-only/config preservation, and live/simulated archive isolation. No test touches the real network; the running live collector is independent. `tests/test_live_inventory.py` additionally covers read-only live-inventory admission/rejection, stored-`meta.mode == "LIVE"` validation (rejecting `SIMULATED`, missing metadata, unknown/malformed modes and `runtime/simulated.sqlite3` regardless of filename), aggregate-only output without raw prices, and database immutability.
 
 ---
 
@@ -356,7 +356,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     228 pytest tests (plus 88 subtests; 174 unittest cases)
+├─ tests/                     253 pytest tests (plus 88 subtests; 174 unittest cases)
 ├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, live_inventory.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md
 ├─ data-sources/              source-register.md

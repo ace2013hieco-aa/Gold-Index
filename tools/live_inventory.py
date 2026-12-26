@@ -1,4 +1,4 @@
-"""Read-only aggregate inventory of stored live Gold-API observations.
+"""Read-only aggregate inventory of stored LIVE Gold-API observations.
 
 Usage:
   python tools/live_inventory.py [--db runtime/live.sqlite3]
@@ -6,8 +6,16 @@ Usage:
       [--gap-threshold 120] [--usable-threshold 120] [--details 1D] [--json]
 
 The tool reads ``raw_cycles`` from a local SQLite store in SQLite read-only
-URI mode (``mode=ro``), filters cycles to the requested cutoff (or the latest
-stored cycle when omitted), validates the ``gold_usd`` endpoint
+URI mode (``mode=ro``) with ``PRAGMA query_only = ON``. Before selecting any
+rows it reads the database's own ``meta`` table and requires the stored
+``meta.mode`` value to be exactly ``LIVE``. The supplied filename/path is
+never trusted: a database labelled ``SIMULATED``, missing ``meta.mode``,
+missing the ``meta`` table, or carrying any malformed/unknown mode value is
+rejected fail-closed with an explicit error and no report. The tool never
+initializes, migrates, repairs or modifies the supplied database.
+
+For an admitted LIVE database it filters cycles to the requested cutoff (or
+the latest stored cycle when omitted), validates the ``gold_usd`` endpoint
 (``https://api.gold-api.com/price/XAU``) using the project's existing
 freshness/skew convention, groups accepted observations into real UTC buckets
 for 5m/15m/1h/4h/1D, and prints **aggregate metadata only**: counts, coverage
@@ -35,8 +43,10 @@ Definitions (also printed in the JSON ``policy`` block):
     duration is <= the usable threshold (default 120 s, matching the existing
     ``max_gap_seconds`` quality rule); longer gaps contribute zero.
 
-Exit codes: 0 on success, 2 on usage or data-access errors (including a
-missing database, which is reported explicitly and never fabricated).
+Exit codes: 0 on success, 2 on usage, mode-isolation or data-access errors
+(including a missing database, a non-LIVE/missing/invalid stored mode, or
+read errors, which are reported explicitly and never fabricated). No report is
+printed on failure.
 """
 from __future__ import annotations
 
@@ -74,6 +84,7 @@ GOLD_ENDPOINT_KEY = "gold_usd"
 GOLD_ENDPOINT_URL = "https://api.gold-api.com/price/XAU"
 EXPECTED_SYMBOL = "XAU"
 EXPECTED_CURRENCY = "USD"
+EXPECTED_STORED_MODE = "LIVE"
 GAP_BIN_UPPER_BOUNDS: tuple[float | None, ...] = (30.0, 60.0, 90.0, 120.0, 180.0, 300.0, 900.0, 3600.0, None)
 REJECTION_REASONS = (
     "invalid_cycle_payload",
@@ -176,6 +187,32 @@ def _gap_list_entry(a: datetime, b: datetime) -> dict[str, Any]:
         "to_utc": format_utc(b),
         "seconds": _r((b - a).total_seconds()),
     }
+
+
+def validate_stored_mode(value: Any) -> str:
+    """Return ``LIVE`` only when stored ``meta.mode`` is exactly ``LIVE``.
+
+    Pure, fail-closed validation used by the read-only database loader.
+    ``SIMULATED``, missing/None, wrong case, whitespace, non-string and any
+    unknown/malformed value raise ``InventoryError``. The filename/path or a
+    caller's claim is never considered.
+    """
+    if isinstance(value, str) and value == EXPECTED_STORED_MODE:
+        return EXPECTED_STORED_MODE
+    if isinstance(value, str) and value == "SIMULATED":
+        raise InventoryError(
+            "refusing live inventory: database stored meta.mode is 'SIMULATED' "
+            "(only exact stored mode 'LIVE' is accepted; filename/path is not trusted)"
+        )
+    if value is None:
+        raise InventoryError(
+            "refusing live inventory: database stored meta.mode is missing/empty "
+            "(only exact stored mode 'LIVE' is accepted; filename/path is not trusted)"
+        )
+    raise InventoryError(
+        "refusing live inventory: database stored meta.mode is invalid/unrecognized: "
+        f"{value!r} (only exact stored mode 'LIVE' is accepted; filename/path is not trusted)"
+    )
 
 
 def _parse_price(value: Any) -> float | None:
@@ -645,6 +682,12 @@ def analyze_cycles(
             "cycles_after_cutoff_excluded": excluded,
         },
         "policy": {
+            "required_stored_mode": EXPECTED_STORED_MODE,
+            "stored_mode_source": "meta.mode",
+            "mode_validation": (
+                "database's own stored meta.mode must be exactly 'LIVE'; "
+                "filename/path is not trusted; reject SIMULATED/missing/invalid"
+            ),
             "endpoint_key": GOLD_ENDPOINT_KEY,
             "endpoint_url": GOLD_ENDPOINT_URL,
             "expected_symbol": EXPECTED_SYMBOL,
@@ -729,7 +772,12 @@ def analyze_cycles(
 
 
 def load_live_cycles(db_path: str | Path) -> list[dict[str, Any]]:
-    """Read raw_cycles from SQLite in read-only URI mode; never creates a DB."""
+    """Read raw_cycles from a LIVE SQLite store in read-only URI mode.
+
+    Verifies the database's own stored ``meta.mode == 'LIVE'`` before any
+    ``raw_cycles`` row is selected. Never creates, initializes, migrates,
+    repairs or modifies a database.
+    """
     path = Path(db_path)
     if not path.is_file():
         raise InventoryError(
@@ -742,6 +790,40 @@ def load_live_cycles(db_path: str | Path) -> list[dict[str, Any]]:
         raise InventoryError(f"cannot open SQLite database read-only: {path}: {exc}") from exc
     try:
         conn.execute("PRAGMA query_only = ON")
+        try:
+            meta_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise InventoryError(
+                f"cannot inspect metadata in SQLite database read-only: {path}: {exc}"
+            ) from exc
+        if meta_table is None:
+            raise InventoryError(
+                f"refusing live inventory: database has no meta table: {path} "
+                "(only exact stored meta.mode 'LIVE' is accepted; filename/path is not trusted)"
+            )
+        try:
+            mode_rows = conn.execute("SELECT value FROM meta WHERE key = 'mode'").fetchall()
+        except sqlite3.Error as exc:
+            raise InventoryError(
+                f"cannot read meta.mode from SQLite database read-only: {path}: {exc}"
+            ) from exc
+        if not mode_rows:
+            raise InventoryError(
+                f"refusing live inventory: database meta.mode is missing: {path} "
+                "(only exact stored mode 'LIVE' is accepted; filename/path is not trusted)"
+            )
+        if len(mode_rows) != 1:
+            raise InventoryError(
+                f"refusing live inventory: database meta.mode is malformed "
+                f"({len(mode_rows)} rows): {path} "
+                "(only exact stored mode 'LIVE' is accepted; filename/path is not trusted)"
+            )
+        try:
+            validate_stored_mode(mode_rows[0][0])
+        except InventoryError as exc:
+            raise InventoryError(f"{exc} [database: {path}]") from exc
         try:
             rows = conn.execute(
                 "SELECT id, completed_at, payload FROM raw_cycles ORDER BY completed_at ASC, id ASC"
@@ -781,7 +863,13 @@ def build_report(
         usable_threshold_seconds=usable_threshold_seconds,
         detail_timeframes=detail_timeframes,
     )
-    report["source_database"] = {"path": str(db_path), "sqlite_uri_mode": "ro", "query_only": True}
+    report["source_database"] = {
+        "path": str(db_path),
+        "sqlite_uri_mode": "ro",
+        "query_only": True,
+        "stored_mode": EXPECTED_STORED_MODE,
+        "stored_mode_source": "meta.mode",
+    }
     return report
 
 
@@ -793,7 +881,8 @@ def format_text(report: dict[str, Any]) -> str:
     daily = report["daily_completeness"]
     lines = [
         "Live observation inventory (aggregate metadata only; no raw prices)",
-        f"Database: {report.get('source_database', {}).get('path')} (read-only)",
+        f"Database: {report.get('source_database', {}).get('path')} "
+        f"(read-only; stored mode {report.get('source_database', {}).get('stored_mode')} from meta.mode)",
         f"Cutoff: {report['cutoff']['utc']} ({report['cutoff']['source']}; "
         f"{report['cutoff']['cycles_after_cutoff_excluded']} later cycle(s) excluded)",
         f"Cycles: {cycles['total_in_scope']} over {cycles['first_completed_at_utc']} .. {cycles['last_completed_at_utc']}",
@@ -851,12 +940,18 @@ def format_text(report: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Read-only aggregate inventory of stored live Gold-API observations (metadata only)"
+        description=(
+            "Read-only aggregate inventory of stored LIVE Gold-API observations "
+            "(metadata only; requires stored meta.mode == 'LIVE', filename not trusted)"
+        )
     )
     parser.add_argument(
         "--db",
         default=str(DEFAULT_DB),
-        help=f"local SQLite store (default: {DEFAULT_DB})",
+        help=(
+            "local SQLite store whose own stored meta.mode is exactly LIVE "
+            f"(default: {DEFAULT_DB}; SIMULATED/invalid rejected)"
+        ),
     )
     parser.add_argument(
         "--cutoff",
