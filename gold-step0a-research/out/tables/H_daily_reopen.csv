@@ -1,0 +1,4 @@
+split,n,days,mean_abs_gap_bps,corr_gap_first_hour,p_corr_hour,continuation_hour_bps,se_hour,p_hour,ci_hour_lo,ci_hour_hi,corr_gap_day,p_corr_day,continuation_day_bps,se_day,p_day,ci_day_lo,ci_day_hi,large_n,large_continuation_hour_bps,large_se_hour,large_p_hour
+train,419,419,0.575,0.01197,0.80704,-0.1525,0.7975,0.84833,-1.6511,1.5426,-3e-05,0.99958,1.222,3.7825,0.74665,-6.8551,7.7937,209,0.3862,1.3207,0.76994
+validation,778,778,0.582,-0.02579,0.47271,-0.0162,0.6955,0.98143,-1.1817,1.2234,0.03161,0.37869,-1.7947,3.5162,0.60977,-8.9643,5.5714,333,0.4457,1.3771,0.74623
+holdout,840,840,0.634,0.10308,0.00276,-0.0944,0.7967,0.90567,-1.6427,1.363,0.03241,0.34829,0.8646,4.4569,0.84619,-6.9849,8.9784,319,-0.1578,1.5427,0.9185

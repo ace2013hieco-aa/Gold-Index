@@ -1,0 +1,856 @@
+{
+  "manifest_version": "1.0",
+  "generated_utc": "2026-12-26T07:05:52Z",
+  "deliverable_date": "2026-12-25",
+  "workspace_root": "C:\\Users\\Administrator\\Documents\\Default Project",
+  "research_folder": "C:\\Users\\Administrator\\Documents\\Default Project\\gold-step0a-research",
+  "hash_algorithm": "SHA-256",
+  "classification": {
+    "scope": "Exploratory offline historical research; gold-only",
+    "candidate": "GSI-gold-momentum-candidate@0.1.0",
+    "status": "NOT VALIDATED / NO-GO",
+    "gates": "0 GO / 13 NO-GO on the six pre-registered gates",
+    "holdout_consumed": true,
+    "production_or_trading_approved": false,
+    "broker_or_api_connections": "none",
+    "full_composite_validated": false,
+    "note": "Research evidence of a null result, not a deployment instruction. Holdout 2023-01-01..2026-09-07 was evaluated once and is consumed."
+  },
+  "raw_inputs": [
+    {
+      "id": "tick50",
+      "role": "primary research input",
+      "path": "C:\\Users\\Administrator\\Documents\\Default Project\\XAUUSD_Tick50_All.csv",
+      "size_bytes": 438698340,
+      "sha256": "8712B7207529E60B4B42BFBDCD7B36467046E2EE127C95DFC0C40D6920E6F3E6",
+      "data_rows": 6595047,
+      "header": [
+        "OpenTimeUtc",
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "TickVolume",
+        "Spread"
+      ],
+      "coverage_utc": [
+        "2013-07-24T06:00:59.224Z",
+        "2026-09-07T11:33:20.159Z"
+      ],
+      "read_only": true,
+      "included_in_archive": false,
+      "notes": "50-tick bars, not true ticks. TickVolume=50 except final row 15; Spread=0.0 all rows (unusable placeholders). Read-only; never modified."
+    },
+    {
+      "id": "m5",
+      "role": "comparison-only input (not primary grid)",
+      "path": "C:\\Users\\Administrator\\Documents\\Default Project\\XAUUSD_Minute5_All.csv",
+      "size_bytes": 10419757,
+      "sha256": "E7A259CEC1DD7F7DEDC9E59B368047B036ACE6A195EEEC1FADA6B45EA58D6CE0",
+      "data_rows": 152669,
+      "header": [
+        "OpenTimeUtc",
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "TickVolume",
+        "Spread"
+      ],
+      "coverage_utc": [
+        "2024-07-17T22:00:00Z",
+        "2026-09-11T20:50:00Z"
+      ],
+      "read_only": true,
+      "included_in_archive": false,
+      "notes": "5m comparison export. Closing prints disagree materially with Tick50 on a few days (max 202.29 bps, 2026-01-30 16:50 ET). Read-only."
+    },
+    {
+      "id": "tick25",
+      "role": "comparison-only input (not primary grid)",
+      "path": "C:\\XAUUSD_Tick25_All.csv",
+      "size_bytes": 121716315,
+      "sha256": "5B038F5BEB2D84FD76498411A32EB4EF8368C35BE6F30EFC96DD6E8758A7C29A",
+      "data_rows": 1829776,
+      "header": [
+        "OpenTimeUtc",
+        "Open",
+        "High",
+        "Low",
+        "Close",
+        "TickVolume",
+        "Spread"
+      ],
+      "coverage_utc": [
+        "2025-06-15T23:59:43.576Z",
+        "2026-04-15T02:53:15.107Z"
+      ],
+      "read_only": true,
+      "included_in_archive": false,
+      "notes": "25-tick bars aggregated to 5m for comparison only; same tick-bar family as Tick50, so agreement is not independent confirmation. Read-only."
+    }
+  ],
+  "frozen_reference": {
+    "path": "C:\\Users\\Administrator\\Documents\\Default Project\\gsi-step0a",
+    "git_commit": "2a44d421283aad0094b06abe7dcc73c83e4b5f9d",
+    "branch": "main",
+    "clean": true,
+    "remotes": [],
+    "remote_note": "No remote configured; no commit/push performed on the frozen prototype.",
+    "baseline_config": {
+      "path": "gsi-step0a/configs/gsi-momentum-baseline@0.1.0.json",
+      "size_bytes": 4271,
+      "sha256": "5356932154CA55014AFC4B869ECC3EABC9D79282A61DBDC2E1C5F872DA09A995",
+      "status": "PROVISIONAL_RESEARCH_NOT_V1",
+      "modified": false
+    },
+    "portable_zip": {
+      "path": "gsi-step0a/dist/gsi-step0a-portable.zip",
+      "size_bytes": 11823270,
+      "sha256": "CE1C81ABA9762D7A883B3A41F8D84D693415A7EB413766C3DFDFD3C0FFFB660A",
+      "modified": false
+    },
+    "prototype_modified": false
+  },
+  "prior_deliverables": {
+    "gold_history_analysis_dir": {
+      "path": "gold-history-analysis/",
+      "git_repo": false,
+      "modified": false
+    },
+    "m5_quality_check_dir": {
+      "path": "m5-quality-check/",
+      "git_repo": false,
+      "modified": false
+    },
+    "deliverables_zip": {
+      "path": "gold-history-analysis-deliverables.zip",
+      "size_bytes": 22312884,
+      "sha256": "89C0F38F90179EAE267AF06609544F34755CB39DD9B50139710DEEBFC4AD1F5B",
+      "modified": false
+    }
+  },
+  "excluded_intermediates": [
+    {
+      "path": "out/bars5m.csv",
+      "size_bytes": 106006824,
+      "sha256": "A718E7BBE62892D46495A6D5F841202B156039500B7CDCC0BEBA06FD6FC74726",
+      "included_in_archive": false,
+      "regenerate": "scripts/build_bars.py",
+      "note": "UTC 5-minute bars; regenerable with scripts/build_bars.py"
+    },
+    {
+      "path": "out/features_5m.pkl",
+      "size_bytes": 295909808,
+      "sha256": "B8A6309F39196BF52E7884656970DA62C91F589B44B92A1C9165DEDDEBF91F26",
+      "included_in_archive": false,
+      "regenerate": "scripts/research_features.py",
+      "note": "896,690 x 36 features + 3 targets; regenerable with scripts/research_features.py"
+    },
+    {
+      "path": "out/derived_features.pkl",
+      "size_bytes": 21521265,
+      "sha256": "051D35AA6DC1D619C43C559CD9617A033AF7CB309F4802F5ABB5A091491DD4E1",
+      "included_in_archive": false,
+      "regenerate": "scripts/gsi_proxy.py",
+      "note": "GSI proxy and ret_240m arrays; regenerable with scripts/gsi_proxy.py"
+    },
+    {
+      "path": "out/features_5m_sample.csv",
+      "size_bytes": 670145,
+      "sha256": "BBD562F87D69DAE6F429DC69BF84AC6BF1BCBCEFB7A0D260673CE537311A3439",
+      "included_in_archive": false,
+      "regenerate": "scripts/research_features.py",
+      "note": "5,000-row sample; regenerated by scripts/research_features.py"
+    }
+  ],
+  "archive_exclusions": {
+    "raw_inputs_not_copied": [
+      "C:\\Users\\Administrator\\Documents\\Default Project\\XAUUSD_Tick50_All.csv",
+      "C:\\Users\\Administrator\\Documents\\Default Project\\XAUUSD_Minute5_All.csv",
+      "C:\\XAUUSD_Tick25_All.csv"
+    ],
+    "regenerable_not_in_archive": [
+      "out/bars5m.csv",
+      "out/derived_features.pkl",
+      "out/features_5m.pkl",
+      "out/features_5m_sample.csv"
+    ],
+    "not_in_archive": [
+      "gold-step0a-research-deliverables.zip",
+      "gold-step0a-research-deliverables.sha256",
+      "**/__pycache__/**",
+      "**/*.pyc"
+    ],
+    "reason": "Raw inputs stay external at their read-only host paths. Heavy derived intermediates are deterministically regenerable from scripts; excluding them keeps the archive portable."
+  },
+  "deliverables": {
+    "top_level": [
+      {
+        "path": "README.md",
+        "size_bytes": 12628,
+        "sha256": "6895F6F8AAB560DE3AA06D8BCD3CF59E8D462B42422F0BBDECDF009006CE4C2E"
+      },
+      {
+        "path": "ROADMAP.md",
+        "size_bytes": 10054,
+        "sha256": "6E0371439545D3E96ABBED722BA6F0DB28DB721D3FAEB6A78B71509558CC8A28"
+      }
+    ],
+    "reports": [
+      {
+        "path": "reports/2026-12-25-gold-historical-data-audit.md",
+        "size_bytes": 16651,
+        "sha256": "C2AD7126EBB054C5680BA90C22B00761F0947521A20142668EAD504574739CE9"
+      },
+      {
+        "path": "reports/2026-12-25-gold-momentum-research.md",
+        "size_bytes": 36107,
+        "sha256": "3225621A620F7F7D56CE4B59E69B0584E32D6F7DE36888B6250F1BC1EC19C6FB"
+      }
+    ],
+    "specifications": [
+      {
+        "path": "specifications/GSI-gold-momentum-candidate.md",
+        "size_bytes": 27756,
+        "sha256": "1F4F43A14BC10A6FF3BA05943661F25FFD75A605C902EE934BE0B37F7DFAC9CA"
+      }
+    ],
+    "data_sources": [
+      {
+        "path": "data-sources/historical-recorder-data-dictionary.md",
+        "size_bytes": 30401,
+        "sha256": "07F2338D7E818D0353166A47C5BC76DBB29B5BCF9C2512A90AF0937A39A9E3BC"
+      }
+    ],
+    "scripts": [
+      {
+        "path": "scripts/audit_input.py",
+        "size_bytes": 11598,
+        "sha256": "3B0FCC960CA01E60DE4B8DD1A204251FDE588E2C5E461FCCC14644A557AF0701"
+      },
+      {
+        "path": "scripts/build_bars.py",
+        "size_bytes": 6338,
+        "sha256": "AE53952947DE2BF7CD09EE33FD0E8D0402870669D9C8756F3A81075BF6A0D32B"
+      },
+      {
+        "path": "scripts/compare_sources.py",
+        "size_bytes": 9718,
+        "sha256": "FA8733CD54C368A9ADF9C452122DD43AA6E4D2F81C4FFF313B741C35B323C926"
+      },
+      {
+        "path": "scripts/gsi_proxy.py",
+        "size_bytes": 1297,
+        "sha256": "4D9D22D9CEE7478F2BF7B555D0987F7A51294C5A03558F6B16CD7583548A4455"
+      },
+      {
+        "path": "scripts/make_charts.py",
+        "size_bytes": 36343,
+        "sha256": "0D958644FCFB24648E68FB4E73DA2D93644FE2EFD0A280CAF88957E3407D5AC5"
+      },
+      {
+        "path": "scripts/make_manifest.py",
+        "size_bytes": 16003,
+        "sha256": "443B4D746406244343B56FDC567CD9CF090863EE784CBBE30A50B8B360926DCB"
+      },
+      {
+        "path": "scripts/package_deliverables.py",
+        "size_bytes": 3142,
+        "sha256": "4C55F820D275000E8C59F7DAA6A0E035DEE637DE6527300C2F332B73CD3E6AA0"
+      },
+      {
+        "path": "scripts/quality_report.py",
+        "size_bytes": 15312,
+        "sha256": "92F25A9261CFE28F066BEB3A28595B4B0E8A794B049D8D86E84EADEC2C4F4CA5"
+      },
+      {
+        "path": "scripts/research_common.py",
+        "size_bytes": 8568,
+        "sha256": "701342E4C7FE3BE6700E85510B65AF433D5AE58CD1245EC43F8AD02F4BAB40E4"
+      },
+      {
+        "path": "scripts/research_features.py",
+        "size_bytes": 18909,
+        "sha256": "66CC1040358CA7D38C90F98D0C992A2D1A3562B6CD60947151721B72F5D1DAFE"
+      },
+      {
+        "path": "scripts/research_lib.py",
+        "size_bytes": 22718,
+        "sha256": "7DA679D5C63833F4825ECA983D692CF125A1028D64347A357DEF1ADA7B9D77E8"
+      },
+      {
+        "path": "scripts/study_ab.py",
+        "size_bytes": 12050,
+        "sha256": "18953FE0B660BDD68D275FB95DDA87770215EFF2F0C56BFC4CC45AFA3AB7D836"
+      },
+      {
+        "path": "scripts/study_cd.py",
+        "size_bytes": 8134,
+        "sha256": "B800B0AF900A6DEB530F944160B1348412F08AA8C87143288120040E44F065F2"
+      },
+      {
+        "path": "scripts/study_ef.py",
+        "size_bytes": 8432,
+        "sha256": "A4EE20F23901B3F677A6D27745CA4110729FE90652974EF71DB66A0F4FC1C3AF"
+      },
+      {
+        "path": "scripts/study_gh.py",
+        "size_bytes": 18438,
+        "sha256": "9C48FB0572B687A40DEA83064C44E820A7A6338D0AC80BB77EAFBE05A2C3E1F9"
+      },
+      {
+        "path": "scripts/study_ij.py",
+        "size_bytes": 10839,
+        "sha256": "2F72900FBA79E9B32AB751EBC722EFC0F3A69BD764DE395B64C2D6BB8309771E"
+      },
+      {
+        "path": "scripts/study_k.py",
+        "size_bytes": 6837,
+        "sha256": "476E8C605EDAAF6BAB39F327ABD02FB8BFAF388BB32B8A98F61A0EFCCC78FF78"
+      },
+      {
+        "path": "scripts/study_l.py",
+        "size_bytes": 27039,
+        "sha256": "E94B7CDCC3D8BC5C215E45F5DBA45C4ACF9275174E30858470C9A866D52C2F32"
+      }
+    ],
+    "tests": [
+      {
+        "path": "tests/test_data_integrity.py",
+        "size_bytes": 15278,
+        "sha256": "4B2DE286AC44C6F71DCA0EA293B9EB99D410B64D3F3D11AED9AED31A492A8CCD"
+      },
+      {
+        "path": "tests/test_deliverables.py",
+        "size_bytes": 21482,
+        "sha256": "9A511C75AAD71812CABC5BEE00F7198B81B0D0EFA0544CA5823467E775765957"
+      },
+      {
+        "path": "tests/test_features_and_proxy.py",
+        "size_bytes": 10338,
+        "sha256": "7022448F660EE8C5B2141AC6AC91C20F30EA98256AC05D8EE5850B78248604A4"
+      },
+      {
+        "path": "tests/test_methods.py",
+        "size_bytes": 10063,
+        "sha256": "0000CD7D16610B828CB530AB6EBB8726E0661DD60A77D2367FB6266081FE2C9A"
+      }
+    ],
+    "results_json": [
+      {
+        "path": "out/results_ab.json",
+        "size_bytes": 43890,
+        "sha256": "012341F0D721E1161BDD6AEC38D51BB305A0ED56E85EF7F4D83DAA4163BB7959"
+      },
+      {
+        "path": "out/results_cd.json",
+        "size_bytes": 62453,
+        "sha256": "CE3DFFDAD97CFF08D0267E7DD7DFB5F7E97739C3491668997A645B1FE9854266"
+      },
+      {
+        "path": "out/results_ef.json",
+        "size_bytes": 56231,
+        "sha256": "40F5B198348060F1DAC8B67EA7062D8669A594C4EA40287252C9A5C51839A12E"
+      },
+      {
+        "path": "out/results_gh.json",
+        "size_bytes": 55706,
+        "sha256": "AB870909F50D60150508C0F7B245F4F33C9BDBECBEDC4C979889A22E603C6399"
+      },
+      {
+        "path": "out/results_ij.json",
+        "size_bytes": 28516,
+        "sha256": "E076DBC677FEDE6816C30FD33852AF867BE57E434043E9F0E6228B07342D648E"
+      },
+      {
+        "path": "out/results_l.json",
+        "size_bytes": 224314,
+        "sha256": "146F89ABDF9945C8E11C1D32CABD9506EF08D535F1CA39F8ABB1D033127A3A79"
+      }
+    ],
+    "metadata_json": [
+      {
+        "path": "out/audit_tick50.json",
+        "size_bytes": 26400,
+        "sha256": "FA27BE5ECBF0CA4E6CF14915D9099761C597B7DE359BDE6BA01E0B79C5661463"
+      },
+      {
+        "path": "out/bars_meta.json",
+        "size_bytes": 835,
+        "sha256": "020701B7D19001B6DB311BCD6C42B368C8A8767BD35FF33E60AA8AC91D223ABC"
+      },
+      {
+        "path": "out/feature_dictionary.json",
+        "size_bytes": 2873,
+        "sha256": "2761D46A3F21A67D553844031212BB66B0C1F72D2ECA1B7D230538A96FAEFA85"
+      },
+      {
+        "path": "out/gsi_proxy_meta.json",
+        "size_bytes": 864,
+        "sha256": "5D67726E4D47ACC52CA9106720B2D7365BC4D5BBBCA3399B7651C30DB093F448"
+      },
+      {
+        "path": "out/quality_summary.json",
+        "size_bytes": 43579,
+        "sha256": "2C70ACE2BFE444EFDE98F23443442F7D1A6FE886BF86C203454A4D584F9C715F"
+      },
+      {
+        "path": "out/source_comparison.json",
+        "size_bytes": 21901,
+        "sha256": "1474D4F416BE556020DBD4DCD37DFF5CF8A5154E1C9685E2E08BFE07B97502E8"
+      }
+    ],
+    "tables": [
+      {
+        "path": "out/tables/A_autocorr.csv",
+        "size_bytes": 2317,
+        "sha256": "6CD34E64051F21C4C2211FF83468A792D280FBD346080A72AB669F2DC4768E0A"
+      },
+      {
+        "path": "out/tables/A_run_continuation.csv",
+        "size_bytes": 522,
+        "sha256": "DF5A7ED84EFCC760977FD06BE0D580E2E564AD63EDC2D81A973B7E1C9A91F225"
+      },
+      {
+        "path": "out/tables/A_sign_transitions.csv",
+        "size_bytes": 931,
+        "sha256": "41DA47D37B79B1806DFF4992DE9C711C95A780D3F23F7FAB5FD5D5DDBF00B21D"
+      },
+      {
+        "path": "out/tables/A_variance_ratio.csv",
+        "size_bytes": 798,
+        "sha256": "7EBAA4390C34B79A92E03E8E4F5D4F08628F191AAB9B8907D2D2A6C049A7074E"
+      },
+      {
+        "path": "out/tables/B_horizon_ic.csv",
+        "size_bytes": 4278,
+        "sha256": "093DA7029734140CF1936429BBEC3E78F964C74DEFEED88AEF8D8E275D17DAF2"
+      },
+      {
+        "path": "out/tables/B_sign_conditional.csv",
+        "size_bytes": 1771,
+        "sha256": "85826179D1DE8952FA6E2E46ADEF21A4EE2318D9B727B3B98E13DEA1CE26B8B1"
+      },
+      {
+        "path": "out/tables/C_breakout.csv",
+        "size_bytes": 9582,
+        "sha256": "EFB3D01DF6BA9F2C74099C4735D879180B59B8FA7D5137EE53D2207BAFF03B64"
+      },
+      {
+        "path": "out/tables/D_acceleration_events.csv",
+        "size_bytes": 4792,
+        "sha256": "FC1BB55E855105244587DC773B84CCA4CD5992DE1445CC7D89558722B3ECB8B4"
+      },
+      {
+        "path": "out/tables/D_acceleration_ic.csv",
+        "size_bytes": 1232,
+        "sha256": "44157EC096C90FB600F367043500FA5B8CCB77B242581133029F1D66448263AB"
+      },
+      {
+        "path": "out/tables/E_vol_features_ic.csv",
+        "size_bytes": 4010,
+        "sha256": "89D6CEA8ACEB6C9E0A83E930386418E36DBD28A255A1B64DB05B35690FD38B90"
+      },
+      {
+        "path": "out/tables/E_vol_regime.csv",
+        "size_bytes": 1717,
+        "sha256": "734DCAEC2D3119CA1078F996DE773CE3D3D9036F1E5EEFA85760E6A5A2AADD9C"
+      },
+      {
+        "path": "out/tables/E_vol_regime_ic.csv",
+        "size_bytes": 994,
+        "sha256": "09B51DAF68F69709FB381B808776954882F5A884676EA362D599BDF1E045CE95"
+      },
+      {
+        "path": "out/tables/F_hourly.csv",
+        "size_bytes": 3293,
+        "sha256": "FB7B792A5A69FF89150DE5B24DC8836F3801BEE0E1F3A0C22245EE12436BD203"
+      },
+      {
+        "path": "out/tables/F_session.csv",
+        "size_bytes": 2870,
+        "sha256": "6FCBF4CC58F5C56D9D650F3B8B6313CAD7A98A8C9F1B86019F32775BD9D5115C"
+      },
+      {
+        "path": "out/tables/G_feature_ic.csv",
+        "size_bytes": 4549,
+        "sha256": "E8005E4940AD724C7C11C713348754E5269033CBBDE11A0F1D9D5EC3F916EEED"
+      },
+      {
+        "path": "out/tables/G_gsi_proxy.csv",
+        "size_bytes": 1056,
+        "sha256": "2ABD6B014E4A2D1CCFB1630BEAD30BEDA02226D3091BD7C5E9191FF82D4D8045"
+      },
+      {
+        "path": "out/tables/G_quintile_spreads.csv",
+        "size_bytes": 3133,
+        "sha256": "E69FA9201ED90C8384FD1BE501BB3BBED6FDE440A37EB9184AA8D03AC7E96E07"
+      },
+      {
+        "path": "out/tables/G_rsi_extremes.csv",
+        "size_bytes": 4058,
+        "sha256": "D2046236A0F30E23B93039B26A1BB01DF26C63F5C5A29904C29E07DB9D193675"
+      },
+      {
+        "path": "out/tables/H_daily_reopen.csv",
+        "size_bytes": 731,
+        "sha256": "8538DD6A1EFFD46DF0ECB2D40C67BE7C61B2B107BDEAEEC21247BF0BFC01761C"
+      },
+      {
+        "path": "out/tables/H_intraday_gaps.csv",
+        "size_bytes": 611,
+        "sha256": "84A91B93C8923FC73743BDBFF42A977638678DD1678F14A41A658E4BF9C12DDC"
+      },
+      {
+        "path": "out/tables/I_daily_momentum.csv",
+        "size_bytes": 937,
+        "sha256": "E272A7AA99D7CE5BB2AC31CD2C7DFA95C446A80CB3CFEBAE15ED8829ECAB0E01"
+      },
+      {
+        "path": "out/tables/I_daily_spreads.csv",
+        "size_bytes": 708,
+        "sha256": "ED41D524C792C16A41CC6E0863AD3B26A7853D76ECEC5C0BC5D9D8B0CBEE839D"
+      },
+      {
+        "path": "out/tables/I_intraday_240m.csv",
+        "size_bytes": 921,
+        "sha256": "879D3D6427ED6C0F9C94CA662975A19C13B122C5E04F3F41F8C43CEEF9289C2B"
+      },
+      {
+        "path": "out/tables/J_activity_events.csv",
+        "size_bytes": 3728,
+        "sha256": "B98A655DEACB2CA3DBAB133F44121D4D73C06E5DF8449FB11B2111F6EC03D457"
+      },
+      {
+        "path": "out/tables/J_activity_ic.csv",
+        "size_bytes": 1297,
+        "sha256": "D0F92E4561FB9A543F2A0E61575C9D790A3FF76893BD342AE06A7D58AF580EFD"
+      },
+      {
+        "path": "out/tables/K_cost_sensitivity.csv",
+        "size_bytes": 8173,
+        "sha256": "8DFE4C6AA3491229020A1BBF1C0EF2A0D08DC460BB468604C52743D2EBA779BB"
+      },
+      {
+        "path": "out/tables/K_equity_curves.csv",
+        "size_bytes": 3807662,
+        "sha256": "280B56A5CEC8B567D0428652765B6A819C8E91339EFA8F2670EF186DB52A16E1"
+      },
+      {
+        "path": "out/tables/L_best_in_sample.csv",
+        "size_bytes": 441,
+        "sha256": "37A0E24C9635A8058E7CE6301D80CB68A8AA377EDD51011CC93828924B9ADCB7"
+      },
+      {
+        "path": "out/tables/L_candidate_gates.csv",
+        "size_bytes": 5605,
+        "sha256": "115FC9FBD167A63BC53CB5F73BA48846ED3E5F4CB7C59292A0850E5EEE588F3B"
+      },
+      {
+        "path": "out/tables/L_era_robustness.csv",
+        "size_bytes": 991,
+        "sha256": "71C9054FCC3AAF03A9BDAE5C3A5ADF914074EE13D0FA89875C3E8CC5702FFD1B"
+      },
+      {
+        "path": "out/tables/L_global_fdr_survivors.csv",
+        "size_bytes": 2328,
+        "sha256": "8490CBF91B3CA797819E5D0C1D6B87CC5623FD46BC8667063944DDB36EA80BE0"
+      },
+      {
+        "path": "out/tables/L_multiple_testing_ledger.csv",
+        "size_bytes": 51884,
+        "sha256": "06D15EB30841270813BD22D165C5836721876F48FAB43E9D82645786AC9D7F64"
+      },
+      {
+        "path": "out/tables/L_replication_screen.csv",
+        "size_bytes": 32990,
+        "sha256": "2DB1E2E689AF406D11AE718E81F0F144A7A168621280E3A8FA43E51EFF620631"
+      },
+      {
+        "path": "out/tables/L_tail_sensitivity.csv",
+        "size_bytes": 2239,
+        "sha256": "653B75BE0A24BEBF47F99823BC371CF911630701D7F1B559F8CB9C70CC5A37E8"
+      },
+      {
+        "path": "out/tables/L_year_stability.csv",
+        "size_bytes": 5976,
+        "sha256": "EB2478635B839D43C76F08D231460F9FF6977E0C4F23987E50D30D3232993265"
+      },
+      {
+        "path": "out/tables/daily_bars.csv",
+        "size_bytes": 521991,
+        "sha256": "49B09B49ECF93DC7323BC608C6789C00D308587BE3A9A0FA7D9C51C0A01251F2"
+      },
+      {
+        "path": "out/tables/hourly_5m_returns.csv",
+        "size_bytes": 798,
+        "sha256": "6B97936DA41B91CCE037B6CAD4F4E7E154A29C5835E566AA22B02435DD0ACD65"
+      },
+      {
+        "path": "out/tables/monthly_returns.csv",
+        "size_bytes": 3705,
+        "sha256": "9F3066C88AA66B47881C447D067E4FAF7E8FBABF372A650B4E9E594A936FCF77"
+      },
+      {
+        "path": "out/tables/quality_by_session.csv",
+        "size_bytes": 245,
+        "sha256": "78DBB297205CADA44238E5B75DE1995F213E9B37868A67B3BF8490105535FB80"
+      },
+      {
+        "path": "out/tables/quality_by_year.csv",
+        "size_bytes": 557,
+        "sha256": "F65F39A6EDB7D3B0DC71126B087BB0D1E85474CACA3484C1C9606B58E404D8DB"
+      },
+      {
+        "path": "out/tables/session_5m_returns.csv",
+        "size_bytes": 370,
+        "sha256": "1B14D2C48C9A4F5260B4B6132B629F035809960A347D8530C71402675340197C"
+      },
+      {
+        "path": "out/tables/timeframe_completeness.csv",
+        "size_bytes": 448,
+        "sha256": "0CFEFB643E22A73765A825DB2E8F101CE9A3D9ED498DECC9B8DB40B072DABC54"
+      },
+      {
+        "path": "out/tables/yearly_returns.csv",
+        "size_bytes": 290,
+        "sha256": "20F65BE9AFA6B04C5D6F13C9FCBE6ED5C74CBD95DE9A0659418078CC158871CD"
+      }
+    ],
+    "charts": [
+      {
+        "path": "out/charts/autocorrelation.svg",
+        "size_bytes": 7474,
+        "sha256": "AFD42B6A426CDBD4C5D1B1B60F60A9DD50B07C0227D2AB4F69290BF1EB23A709"
+      },
+      {
+        "path": "out/charts/cost_sensitivity.svg",
+        "size_bytes": 10081,
+        "sha256": "15710FDC5E7EC8EA6950DF6950D493265289C45410C784FD394B3BD072BFEC15"
+      },
+      {
+        "path": "out/charts/equity_curves.svg",
+        "size_bytes": 162227,
+        "sha256": "0042C694EFA9E8BCCB75F7A23E61577CF5613F2522449A852F532841BDAAEB8F"
+      },
+      {
+        "path": "out/charts/gaps_by_year.svg",
+        "size_bytes": 6578,
+        "sha256": "5B91A392CFDE7AAF9DF0BECB00DEF70902700F9DDC7EE2392D2AD0DEC4D2E223"
+      },
+      {
+        "path": "out/charts/gsi_proxy.svg",
+        "size_bytes": 14097,
+        "sha256": "B653F8FEFC79AAA16F0F3E6E616F821BE38C4042868DCED84F6C04AB7B8E4D26"
+      },
+      {
+        "path": "out/charts/ic_summary.svg",
+        "size_bytes": 16561,
+        "sha256": "C9D66116C46B048D5EC08EF5F714FBD94C9A04490FA2AC60A4A8746A6DE1C430"
+      },
+      {
+        "path": "out/charts/price_history.svg",
+        "size_bytes": 45763,
+        "sha256": "12938C7F74A51C746658F76DF112A21766426A03D2959AA4A0281BB233CB1CBE"
+      },
+      {
+        "path": "out/charts/return_distribution.svg",
+        "size_bytes": 22162,
+        "sha256": "0E087EE491CF25BD47FEE98CBCECAEF6491F6DF1CFE73B3C36F68A2000572BD9"
+      },
+      {
+        "path": "out/charts/session_profile.svg",
+        "size_bytes": 9904,
+        "sha256": "B44ABEC074731B2FD914EA0F1538D4AF22F78A9463DE8849F06DB6BDDF6439A4"
+      },
+      {
+        "path": "out/charts/year_stability.svg",
+        "size_bytes": 13895,
+        "sha256": "5C3E49D3E367200C91748FF1CF898ABD65D24B9BAFA5DC2ABE4963C11D07800B"
+      }
+    ],
+    "logs": [
+      {
+        "path": "out/audit_input.log",
+        "size_bytes": 52838,
+        "sha256": "35C441B865E8AAC8894BEDE400AAA23A5F1C191916FEB5F308D978C53160DCA2"
+      },
+      {
+        "path": "out/build_bars.log",
+        "size_bytes": 1702,
+        "sha256": "0DA4E2E861FDA2F4CB9A9D3E6D1296E3ACAB9DB95EDC7CA52859D022D0291C51"
+      },
+      {
+        "path": "out/compare_sources.log",
+        "size_bytes": 43808,
+        "sha256": "62F5EB93B7815C6FD4D0135AACDA0D2E29F0CC89A6D95BEC37CE3B92B790D43B"
+      },
+      {
+        "path": "out/gsi_proxy.log",
+        "size_bytes": 3252,
+        "sha256": "AA2DD20D61E6B2FE21642AF495A2710F692270DFBEB058AC21637FDA93D991C3"
+      },
+      {
+        "path": "out/make_charts.log",
+        "size_bytes": 964,
+        "sha256": "F1BD947976EAD7092E37479E902AEBB8C68D0474CA497139513CD88FAC6A1E88"
+      },
+      {
+        "path": "out/quality_report.log",
+        "size_bytes": 39914,
+        "sha256": "9AC28891B22994A01C972B1EC073D7A5193339956CD1ED2F1642C0BC6F3DC01C"
+      },
+      {
+        "path": "out/research_features.log",
+        "size_bytes": 1034,
+        "sha256": "A7C93A6D080D0245684F3364AA3E82F43D7B07875A348D5E9BE53712CAA562C1"
+      },
+      {
+        "path": "out/study_ab.log",
+        "size_bytes": 712,
+        "sha256": "F5E0FEA5557F1A48BC97D9AD28111FFBEB7E58FB36C0BED21C804BF67B6915DE"
+      },
+      {
+        "path": "out/study_cd.log",
+        "size_bytes": 440,
+        "sha256": "0596532AA02DAB1E652E8EB0FED0C31533263095298CADA2592160A067F6A5A9"
+      },
+      {
+        "path": "out/study_ef.log",
+        "size_bytes": 588,
+        "sha256": "588CA8AB936E29137CACBF41A576B6F7ED88D213E4644FC3CE32A2C710F1A084"
+      },
+      {
+        "path": "out/study_gh.log",
+        "size_bytes": 692,
+        "sha256": "3831ACCDE7F59D2C2B42049A4714BE7CC6AA4991AC7FFC945C437D0B9E684E3E"
+      },
+      {
+        "path": "out/study_ij.log",
+        "size_bytes": 616,
+        "sha256": "D9FC8DE82ABA5E32CF5E1D60397644347ED5D4E46F870F79B6F9F9102F814167"
+      },
+      {
+        "path": "out/study_k.log",
+        "size_bytes": 248,
+        "sha256": "1C91A4D15F7509B7D73AF29CDDDBEF4FDB8214E5A4EE0C410D7F017216058572"
+      },
+      {
+        "path": "out/study_l.log",
+        "size_bytes": 2368,
+        "sha256": "3EC06E2987BB0DC3E1D7BAF554F888BC7312FF455F0C1D242DD1241036212F6D"
+      }
+    ],
+    "out_data_csv": [
+      {
+        "path": "out/daily_close_comparison.csv",
+        "size_bytes": 27336,
+        "sha256": "06CCE4719139F0928BACF3F24E6DB213FB9FBE6B579B29FCAA0F3935E637808C"
+      },
+      {
+        "path": "out/tick50_vs_m5_close_mismatches.csv",
+        "size_bytes": 1595,
+        "sha256": "0D87A379DDD5C2456D52716721A883E6C95864D7AEA0B53A5AA48BD791B91D4D"
+      }
+    ]
+  },
+  "deliverable_summary": {
+    "groups": {
+      "top_level": {
+        "files": 2,
+        "bytes": 22682
+      },
+      "reports": {
+        "files": 2,
+        "bytes": 52758
+      },
+      "specifications": {
+        "files": 1,
+        "bytes": 27756
+      },
+      "data_sources": {
+        "files": 1,
+        "bytes": 30401
+      },
+      "scripts": {
+        "files": 18,
+        "bytes": 241715
+      },
+      "tests": {
+        "files": 4,
+        "bytes": 57161
+      },
+      "results_json": {
+        "files": 6,
+        "bytes": 471110
+      },
+      "metadata_json": {
+        "files": 6,
+        "bytes": 96452
+      },
+      "tables": {
+        "files": 43,
+        "bytes": 4507529
+      },
+      "charts": {
+        "files": 10,
+        "bytes": 308742
+      },
+      "logs": {
+        "files": 14,
+        "bytes": 149176
+      },
+      "out_data_csv": {
+        "files": 2,
+        "bytes": 28931
+      }
+    },
+    "total_files_excluding_manifest_and_archive": 109,
+    "total_bytes_excluding_manifest_and_archive": 5994413
+  },
+  "manifest": {
+    "path": "data-sources/historical-input-manifest.json",
+    "self_hashed": false,
+    "note": "A manifest cannot hash itself. Its size/SHA-256 are recorded in the delivery summary and may be recomputed externally."
+  },
+  "archive": {
+    "filename": "gold-step0a-research-deliverables.zip",
+    "path": "C:\\Users\\Administrator\\Documents\\Default Project\\gold-step0a-research\\gold-step0a-research-deliverables.zip",
+    "root_prefix": "gold-step0a-research/",
+    "sha256": null,
+    "size_bytes": null,
+    "sha256_file": "gold-step0a-research-deliverables.sha256",
+    "sha256_note": "Archive SHA-256 and size are computed after packaging and recorded externally in the adjacent .sha256 file and final delivery summary; embedding the archive hash inside the archive would be circular.",
+    "method": "Reproducible Python zipfile (ZIP_DEFLATED). Members are the manifest-listed deliverables plus this manifest, under the root prefix; excluded intermediates/raw inputs are not members.",
+    "included_members": "All entries under deliverables plus data-sources/historical-input-manifest.json"
+  },
+  "git_status": {
+    "research_folder_is_git_repo": false,
+    "workspace_root_is_git_repo": false,
+    "frozen_prototype_repo": "gsi-step0a",
+    "frozen_prototype_clean": true,
+    "frozen_prototype_remotes": [],
+    "commit_or_push_performed": false,
+    "system_git_on_path": false,
+    "git_used_for_verification": "Temporary MinGit 2.56.1.windows.2 extraction (outside the project); read-only verification only.",
+    "blocker": "No authorized git repository/remote was supplied for gold-step0a-research and gsi-step0a has no remote configured; no repository or remote was invented."
+  },
+  "verification": {
+    "stdlib_only": true,
+    "test_command": "python -m unittest discover -s tests -v (run from gold-step0a-research)",
+    "raw_inputs_verified": true,
+    "frozen_prototype_verified_clean": true,
+    "prior_deliverables_verified_unchanged": true,
+    "holdout_disclosure": "2023-01-01..2026-09-07 evaluated once in this work package and consumed; no further tuning permitted."
+  },
+  "caveats": [
+    "Tick50 is 50-tick bar data, not true ticks; TickVolume and Spread are unusable placeholders.",
+    "raw_bar_count per 5m bucket is the only activity proxy; 1m grid is diagnostic only.",
+    "Costs (0.5/1/2/3/5 bps round trip) are assumptions, not observed spreads.",
+    "M5 vs Tick50 closing-print discrepancies (notably 2026-01-30) are unresolved offline.",
+    "Tests are correlated/naive in part; global BH FDR survivors are screening evidence, and only variance_ratio_k3 replicates across all splits after global FDR.",
+    "Gold-only data cannot validate the USD-basket, silver-confirmation, order-flow factors or full composite GSI.",
+    "No production weights, frozen prototype files, broker connections or automated trading were touched."
+  ]
+}

@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="430" viewBox="0 0 1040 430" font-family="Segoe UI, Arial, Helvetica, sans-serif">
+<title>Cost sensitivity and break-even cost</title>
+<rect width="1040" height="430" fill="#ffffff"/>
+<text x="24" y="26" font-size="16" font-weight="700" fill="#111827">Break-even cost and net return after costs (executable next-open entries)</text>
+<text x="24" y="44" font-size="11" fill="#6b7280">Left: gross executable bps per trade = break-even round-trip cost. Right: holdout net bps per trade vs assumed round-trip cost.</text>
+<rect x="70" y="85" width="490" height="265" fill="#ffffff" stroke="#374151" stroke-width="1"/>
+<line x1="70" y1="308.0" x2="560" y2="308.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="312.0" font-size="11" fill="#6b7280" text-anchor="end">GSI proxy</text>
+<line x1="70" y1="263.1" x2="560" y2="263.1" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="267.1" font-size="11" fill="#6b7280" text-anchor="end">GSI proxy</text>
+<line x1="70" y1="218.3" x2="560" y2="218.3" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="222.3" font-size="11" fill="#6b7280" text-anchor="end">GSI proxy</text>
+<line x1="70" y1="173.5" x2="560" y2="173.5" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="177.5" font-size="11" fill="#6b7280" text-anchor="end">GSI proxy</text>
+<line x1="70" y1="128.6" x2="560" y2="128.6" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="132.6" font-size="11" fill="#6b7280" text-anchor="end">mom30 sign</text>
+<line x1="110.8" y1="85" x2="110.8" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="110.8" y="366" font-size="11" fill="#6b7280" text-anchor="middle">GSI proxy</text>
+<line x1="192.5" y1="85" x2="192.5" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="192.5" y="366" font-size="11" fill="#6b7280" text-anchor="middle">mom30 sign</text>
+<line x1="274.2" y1="85" x2="274.2" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="274.2" y="366" font-size="11" fill="#6b7280" text-anchor="middle">mom30 quintile</text>
+<line x1="355.8" y1="85" x2="355.8" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="355.8" y="366" font-size="11" fill="#6b7280" text-anchor="middle">breakout60</text>
+<line x1="437.5" y1="85" x2="437.5" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="437.5" y="366" font-size="11" fill="#6b7280" text-anchor="middle">failed breakout</text>
+<line x1="519.2" y1="85" x2="519.2" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="519.2" y="366" font-size="11" fill="#6b7280" text-anchor="middle">mom30 high-vol</text>
+<text x="315.0" y="386" font-size="12" fill="#111827" text-anchor="middle">Strategy (30m horizon)</text>
+<text x="26" y="217.5" font-size="12" fill="#111827" text-anchor="middle" transform="rotate(-90 26 217.5)">Gross executable bps / trade</text>
+<text x="70" y="75" font-size="13" font-weight="600" fill="#111827">Break-even cost by split</text>
+<line x1="70" y1="263.1" x2="560" y2="263.1" stroke="#374151" stroke-width="1" stroke-dasharray="2,2"/>
+<line x1="70" y1="151.0" x2="560" y2="151.0" stroke="#9ca3af" stroke-width="1" stroke-dasharray="5,3"/>
+<text x="556" y="148.0" font-size="9" fill="#9ca3af" text-anchor="end">0.5 bp cost</text>
+<text x="556" y="35.9" font-size="9" fill="#6b7280" text-anchor="end">1 bp cost</text>
+<text x="556" y="-188.3" font-size="9" fill="#374151" text-anchor="end">2 bp cost</text>
+<rect x="81.8" y="257.6" width="17.2" height="5.6" fill="#1f77b4" opacity="0.85"/>
+<rect x="102.3" y="256.5" width="17.1" height="6.7" fill="#d97706" opacity="0.85"/>
+<rect x="122.7" y="242.5" width="17.1" height="20.6" fill="#2e8b57" opacity="0.85"/>
+<rect x="163.5" y="263.0" width="17.2" height="0.5" fill="#1f77b4" opacity="0.85"/>
+<rect x="183.9" y="263.1" width="17.2" height="2.4" fill="#d97706" opacity="0.85"/>
+<rect x="204.3" y="250.9" width="17.1" height="12.3" fill="#2e8b57" opacity="0.85"/>
+<rect x="245.2" y="263.1" width="17.2" height="17.0" fill="#1f77b4" opacity="0.85"/>
+<rect x="265.6" y="263.1" width="17.1" height="8.3" fill="#d97706" opacity="0.85"/>
+<rect x="286.0" y="218.2" width="17.1" height="44.9" fill="#2e8b57" opacity="0.85"/>
+<rect x="326.8" y="263.1" width="17.2" height="37.9" fill="#1f77b4" opacity="0.85"/>
+<rect x="347.3" y="263.1" width="17.2" height="70.7" fill="#d97706" opacity="0.85"/>
+<rect x="367.7" y="214.4" width="17.1" height="48.8" fill="#2e8b57" opacity="0.85"/>
+<rect x="408.5" y="263.1" width="17.2" height="75.5" fill="#1f77b4" opacity="0.85"/>
+<rect x="428.9" y="263.1" width="17.2" height="62.1" fill="#d97706" opacity="0.85"/>
+<rect x="449.3" y="120.6" width="17.2" height="142.5" fill="#2e8b57" opacity="0.85"/>
+<rect x="490.2" y="261.0" width="17.2" height="2.1" fill="#1f77b4" opacity="0.85"/>
+<rect x="510.6" y="263.1" width="17.2" height="2.2" fill="#d97706" opacity="0.85"/>
+<rect x="531.0" y="216.8" width="17.1" height="46.3" fill="#2e8b57" opacity="0.85"/>
+<rect x="80" y="91" width="12" height="10" fill="#1f77b4"/>
+<text x="97" y="100" font-size="11" fill="#111827">train</text>
+<rect x="165" y="91" width="12" height="10" fill="#d97706"/>
+<text x="182" y="100" font-size="11" fill="#111827">validation</text>
+<rect x="250" y="91" width="12" height="10" fill="#2e8b57"/>
+<text x="267" y="100" font-size="11" fill="#111827">holdout</text>
+<rect x="640" y="85" width="370" height="265" fill="#ffffff" stroke="#374151" stroke-width="1"/>
+<line x1="640" y1="288.2" x2="1010" y2="288.2" stroke="#e5e7eb" stroke-width="1"/>
+<text x="634" y="292.2" font-size="11" fill="#6b7280" text-anchor="end">-4</text>
+<line x1="640" y1="202.3" x2="1010" y2="202.3" stroke="#e5e7eb" stroke-width="1"/>
+<text x="634" y="206.3" font-size="11" fill="#6b7280" text-anchor="end">-2</text>
+<line x1="640" y1="116.4" x2="1010" y2="116.4" stroke="#e5e7eb" stroke-width="1"/>
+<text x="634" y="120.4" font-size="11" fill="#6b7280" text-anchor="end">0</text>
+<line x1="640.0" y1="85" x2="640.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="640.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">0</text>
+<line x1="677.0" y1="85" x2="677.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="677.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">0.5</text>
+<line x1="714.0" y1="85" x2="714.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="714.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">1</text>
+<line x1="788.0" y1="85" x2="788.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="788.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">2</text>
+<line x1="862.0" y1="85" x2="862.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="862.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">3</text>
+<line x1="1010.0" y1="85" x2="1010.0" y2="350" stroke="#e5e7eb" stroke-width="1"/>
+<text x="1010.0" y="366" font-size="11" fill="#6b7280" text-anchor="middle">5</text>
+<text x="825.0" y="386" font-size="12" fill="#111827" text-anchor="middle">Assumed round-trip cost (bps)</text>
+<text x="596" y="217.5" font-size="12" fill="#111827" text-anchor="middle" transform="rotate(-90 596 217.5)">Holdout net bps / trade</text>
+<text x="640" y="75" font-size="13" font-weight="600" fill="#111827">Holdout net return vs cost</text>
+<line x1="640" y1="116.4" x2="1010" y2="116.4" stroke="#374151" stroke-width="1" stroke-dasharray="2,2"/>
+<polyline points="640.0,112.4 677.0,133.9 714.0,155.4 788.0,198.3 862.0,241.3 1010.0,327.2" fill="none" stroke="#1f77b4" stroke-width="1.8"/>
+<circle cx="640.0" cy="112.4" r="3" fill="#1f77b4"/>
+<circle cx="677.0" cy="133.9" r="3" fill="#1f77b4"/>
+<circle cx="714.0" cy="155.4" r="3" fill="#1f77b4"/>
+<circle cx="788.0" cy="198.3" r="3" fill="#1f77b4"/>
+<circle cx="862.0" cy="241.3" r="3" fill="#1f77b4"/>
+<circle cx="1010.0" cy="327.2" r="3" fill="#1f77b4"/>
+<polyline points="640.0,114.0 677.0,135.5 714.0,157.0 788.0,199.9 862.0,242.9 1010.0,328.8" fill="none" stroke="#d97706" stroke-width="1.8"/>
+<circle cx="640.0" cy="114.0" r="3" fill="#d97706"/>
+<circle cx="677.0" cy="135.5" r="3" fill="#d97706"/>
+<circle cx="714.0" cy="157.0" r="3" fill="#d97706"/>
+<circle cx="788.0" cy="199.9" r="3" fill="#d97706"/>
+<circle cx="862.0" cy="242.9" r="3" fill="#d97706"/>
+<circle cx="1010.0" cy="328.8" r="3" fill="#d97706"/>
+<polyline points="640.0,89.1 677.0,110.6 714.0,132.0 788.0,175.0 862.0,217.9 1010.0,303.8" fill="none" stroke="#2e8b57" stroke-width="1.8"/>
+<circle cx="640.0" cy="89.1" r="3" fill="#2e8b57"/>
+<circle cx="677.0" cy="110.6" r="3" fill="#2e8b57"/>
+<circle cx="714.0" cy="132.0" r="3" fill="#2e8b57"/>
+<circle cx="788.0" cy="175.0" r="3" fill="#2e8b57"/>
+<circle cx="862.0" cy="217.9" r="3" fill="#2e8b57"/>
+<circle cx="1010.0" cy="303.8" r="3" fill="#2e8b57"/>
+<polyline points="640.0,107.0 677.0,128.5 714.0,150.0 788.0,192.9 862.0,235.9 1010.0,321.8" fill="none" stroke="#b91c1c" stroke-width="1.8"/>
+<circle cx="640.0" cy="107.0" r="3" fill="#b91c1c"/>
+<circle cx="677.0" cy="128.5" r="3" fill="#b91c1c"/>
+<circle cx="714.0" cy="150.0" r="3" fill="#b91c1c"/>
+<circle cx="788.0" cy="192.9" r="3" fill="#b91c1c"/>
+<circle cx="862.0" cy="235.9" r="3" fill="#b91c1c"/>
+<circle cx="1010.0" cy="321.8" r="3" fill="#b91c1c"/>
+<rect x="650" y="91" width="12" height="10" fill="#1f77b4"/>
+<text x="667" y="100" font-size="11" fill="#111827">GSI proxy</text>
+<rect x="820" y="91" width="12" height="10" fill="#d97706"/>
+<text x="837" y="100" font-size="11" fill="#111827">mom30 sign</text>
+<rect x="650" y="108" width="12" height="10" fill="#2e8b57"/>
+<text x="667" y="117" font-size="11" fill="#111827">failed breakout</text>
+<rect x="820" y="108" width="12" height="10" fill="#b91c1c"/>
+<text x="837" y="117" font-size="11" fill="#111827">breakout60</text>
+<text x="24" y="416" font-size="10" fill="#6b7280">Every strategy has a break-even cost below 0.7 bps; at 1 bp round-trip every split is negative. Spread in the raw data is a 0.0 placeholder, so costs are explicit scenarios.</text>
+</svg>

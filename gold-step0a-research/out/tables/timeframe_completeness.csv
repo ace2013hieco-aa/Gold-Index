@@ -1,0 +1,7 @@
+timeframe_min,bars,expected_slots_in_5m_segments,missing_slots,fill_inside_segments_pct,note
+1,3456179,4483450,1027271,77.087,1m bucket has >=1 raw 50-tick bar start; expected = 5 x active 5m bars
+5,896690,923205,26515,97.128,native 5m grid
+15,307771,308298,527,99.829,aggregated from 5m bars
+30,154257,154257,0,100.0,aggregated from 5m bars
+60,77201,77223,22,99.972,aggregated from 5m bars
+120,40328,40380,52,99.871,aggregated from 5m bars

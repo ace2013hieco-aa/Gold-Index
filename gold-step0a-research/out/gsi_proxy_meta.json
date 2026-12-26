@@ -1,0 +1,27 @@
+{
+  "valid_raw": 778814,
+  "valid_smooth": 778814,
+  "pct_smooth": 86.85,
+  "first_raw_utc": "2013-07-24T09:30:00Z",
+  "first_smooth_utc": "2013-07-24T09:30:00Z",
+  "smooth_mean": -0.0038,
+  "smooth_std": 0.5665,
+  "elapsed_s": 44.3,
+  "definition": "GSI gold-momentum baseline 0.1.0 proxy: subfeatures 0-5m (0.4), 5-15m (0.35), 15-60m (0.25), each robustly z-scored against the prior 30 same-session-class observations (median / max(1.4826*MAD, floor 2/3/5 bps)), clipped +-3; smoothed with half-life 5 min EMA reset after gaps >15 min.",
+  "valid_smooth_by_year": {
+    "2013": 18266,
+    "2014": 31236,
+    "2015": 37525,
+    "2016": 55965,
+    "2017": 60545,
+    "2018": 64729,
+    "2019": 65152,
+    "2020": 66540,
+    "2021": 65559,
+    "2022": 66077,
+    "2023": 65867,
+    "2024": 67520,
+    "2025": 67714,
+    "2026": 46119
+  }
+}

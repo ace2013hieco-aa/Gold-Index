@@ -1,0 +1,15 @@
+signal,horizon,era,n,pearson,spearman,mean_signed_exec_bps
+ret_5m_ic_fwd15,15m,early_2013_2015,35095,-0.01349,-0.04841,
+ret_5m_ic_fwd15,15m,modern_2016_2026,239675,-0.001,-0.02514,
+ret_30m_ic_fwd30,30m,early_2013_2015,15352,0.00338,-0.05016,
+ret_30m_ic_fwd30,30m,modern_2016_2026,116331,0.00163,-0.0246,
+ret_60m_ic_fwd60,60m,early_2013_2015,6340,0.03542,-0.02981,
+ret_60m_ic_fwd60,60m,modern_2016_2026,55108,0.00623,-0.02305,
+rsi_14_ic_fwd30,30m,early_2013_2015,12051,0.01215,-0.03767,
+rsi_14_ic_fwd30,30m,modern_2016_2026,109191,0.0019,-0.02218,
+gsi_smooth_ic_fwd30,30m,early_2013_2015,13452,0.00321,-0.04121,
+gsi_smooth_ic_fwd30,30m,modern_2016_2026,112647,0.00041,-0.02313,
+gsi_smooth_dir_exec_fwd30,30m,early_2013_2015,13452,0.00321,-0.04121,0.0637
+gsi_smooth_dir_exec_fwd30,30m,modern_2016_2026,112647,0.00041,-0.02313,0.0461
+mom30_sign_exec_fwd30,30m,early_2013_2015,15352,0.00338,-0.05016,0.0246
+mom30_sign_exec_fwd30,30m,modern_2016_2026,116331,0.00163,-0.0246,0.0125

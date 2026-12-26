@@ -1,0 +1,16 @@
+split,transition,n,pct,ci_lo,ci_hi,zero_after
+train,P(next up | up),155902,48.28,48.04,48.53,4107
+train,P(next down | up),155902,51.72,51.47,51.96,4107
+train,P(next up | down),156772,51.47,51.23,51.72,4107
+train,P(next down | down),156772,48.53,48.28,48.77,4107
+train,P(next up | nonzero prior),312674,49.88,49.71,50.06,4107
+validation,P(next up | up),137625,49.16,48.89,49.42,2171
+validation,P(next down | up),137625,50.84,50.58,51.11,2171
+validation,P(next up | down),135943,51.48,51.22,51.75,2171
+validation,P(next down | down),135943,48.52,48.25,48.78,2171
+validation,P(next up | nonzero prior),273568,50.31,50.12,50.5,2171
+holdout,P(next up | up),129111,49.58,49.31,49.86,1151
+holdout,P(next down | up),129111,50.42,50.14,50.69,1151
+holdout,P(next up | down),126412,51.53,51.25,51.8,1151
+holdout,P(next down | down),126412,48.47,48.2,48.75,1151
+holdout,P(next up | nonzero prior),255523,50.54,50.35,50.74,1151

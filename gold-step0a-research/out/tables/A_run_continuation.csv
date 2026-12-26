@@ -1,0 +1,10 @@
+split,condition,n,mean_next_bps,se_naive,p,continuation_pct
+train,after_3_up,33349,-0.0999,0.0346,0.00387,45.71
+train,after_3_down,34074,0.1178,0.0322,0.00025,45.74
+train,all,320965,-0.0045,0.0098,0.64363,
+validation,after_3_up,32292,-0.0554,0.0333,0.09626,47.97
+validation,after_3_down,30787,0.1913,0.0378,0.0,46.64
+validation,all,277933,0.0093,0.0113,0.41034,
+holdout,after_3_up,31066,0.0674,0.0413,0.10261,49.02
+holdout,after_3_down,29016,0.1207,0.0485,0.01286,47.29
+holdout,all,257835,0.0309,0.0142,0.02956,

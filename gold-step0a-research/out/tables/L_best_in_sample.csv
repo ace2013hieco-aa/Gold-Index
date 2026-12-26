@@ -1,0 +1,6 @@
+rank_by_train_gross_exec,strategy,horizon,train_gross_exec_bps,validation_gross_exec_bps,holdout_gross_exec_bps,validation_net_1bp,holdout_net_1bp
+1,breakout60_longshort,60m,0.329,-0.4901,0.3032,-1.4901,-0.6968
+2,gsi_mom_smooth,60m,0.1621,0.1143,0.0188,-0.8857,-0.9812
+3,mom60_sign,60m,0.0412,0.0196,-0.0142,-0.9804,-1.0142
+4,gsi_mom_smooth,30m,0.0249,0.0297,0.092,-0.9703,-0.908
+5,gsi_mom_smooth,15m,0.0095,-0.0731,0.08,-1.0731,-0.92

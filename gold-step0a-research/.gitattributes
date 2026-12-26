@@ -1,0 +1,2 @@
+# Preserve exact bytes so manifest SHA-256 values remain valid on checkout.
+* -text
