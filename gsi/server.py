@@ -12,12 +12,15 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import APP_NAME, __version__, archive, db
+from . import APP_NAME, __version__, archive, chart_api, db
 from .config import load_configs, public_config
 from .context import SOURCE_REGISTER, get_context
 from .dashboard import LIMITATIONS, build_dashboard, build_history_rows, get_snapshot_detail
 from .evidence import compute_evidence
 from .export import history_json_payload, rows_to_csv
+from .marketdata.base import MarketDataError
+from .marketdata.candles import DEFAULT_MAX_SOURCE_AGE_SECONDS
+from .marketdata.gold_api import GoldApiSnapshotProvider
 from .pipeline import load_project_configs
 from .timeutil import format_utc, now_utc, parse_utc
 
@@ -55,9 +58,28 @@ class AppContext:
         self.context_fetchers = context_fetchers
         self.now_fn = now_fn or now_utc
         self.web_dir = self.root / "web"
+        limits = []
+        for cfg in configs:
+            quality = cfg.get("quality") if isinstance(cfg, dict) else None
+            if isinstance(quality, dict):
+                try:
+                    value = float(quality.get("max_source_age_seconds"))
+                except (TypeError, ValueError):
+                    continue
+                if value > 0:
+                    limits.append(value)
+        self.market_max_source_age_seconds = min(limits) if limits else DEFAULT_MAX_SOURCE_AGE_SECONDS
 
     def now(self) -> datetime:
         return parse_utc(self.now_fn())
+
+    def market_provider(self) -> GoldApiSnapshotProvider:
+        """Read-only market-data provider for the current LIVE/SIMULATED mode."""
+        return GoldApiSnapshotProvider(
+            self.paths["db"],
+            expected_stored_mode=db.data_mode_for(self.mode),
+            max_source_age_seconds=self.market_max_source_age_seconds,
+        )
 
 
 class GSIServer(ThreadingHTTPServer):
@@ -197,6 +219,10 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 self._handle_config()
             elif path == "/api/meta":
                 self._handle_meta()
+            elif path == "/api/market/status":
+                self._handle_market_status(query)
+            elif path == "/api/market/candles":
+                self._handle_market_candles(query)
             elif path == "/api/archive/dates":
                 self._handle_archive_dates()
             elif path == "/api/archive/day":
@@ -499,6 +525,39 @@ class GSIRequestHandler(BaseHTTPRequestHandler):
                 "methodology_document": "specifications/GSI-browser-prototype-methodology.md",
             },
         )
+
+    # ---- read-only market-data layer (Phase 1) ------------------------
+    def _handle_market_status(self, query: dict[str, list[str]]) -> None:
+        provider = self.ctx.market_provider()
+        try:
+            payload = chart_api.build_status_payload(provider, query, self.ctx.now())
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        except MarketDataError as exc:
+            self._send_error_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                str(exc),
+                error_code="MARKET_DATA_STORAGE_REJECTED",
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload)
+
+    def _handle_market_candles(self, query: dict[str, list[str]]) -> None:
+        provider = self.ctx.market_provider()
+        try:
+            payload = chart_api.build_candles_payload(provider, query, self.ctx.now())
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        except MarketDataError as exc:
+            self._send_error_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                str(exc),
+                error_code="MARKET_DATA_STORAGE_REJECTED",
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload)
 
     # ---- permanent daily archive (read-only file access) ----------------
     def _handle_archive_dates(self) -> None:
