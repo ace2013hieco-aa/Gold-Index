@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# CRITICAL 3B — image-exclusion check (reproducible, non-destructive).
+# CRITICAL 3B - image-exclusion check (reproducible, non-destructive).
+# Fails unless generated daily archives are absent from the image and the
+# committed sample archive is present. Run from the project root.
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$ROOT"
@@ -8,30 +10,25 @@ IMG="gsi-step0a:0.1.0"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "need $1"; exit 1; }; }
 need docker
-
 log() { printf '%s\n' "$*"; }
 
 log "=== build (idempotent, for exclusion check) ==="
 docker build -t "$IMG" . >/dev/null
 
 log "=== image exclusion check ==="
-docker run --rm "$IMG" bash -c '
-  echo "=== /app/data in image ==="
-  ls -la /app/data || true
-  echo "=== /app/data/daily in image (must be empty) ==="
-  ls -la /app/data/daily 2>/dev/null || echo "no data/daily in image"
-  echo "=== /app/data/simulated/daily in image (must be empty) ==="
-  ls -la /app/data/simulated/daily 2>/dev/null || echo "no data/simulated/daily in image"
-  echo "=== /app/data/sample in image (sample archive is allowed) ==="
-  ls -la /app/data/sample 2>/dev/null || echo "no data/sample in image"
-  echo "=== counts of JSONL/JSON lines in any pre-existing daily trees (must be 0) ==="
-  for d in /app/data/daily/* /app/data/simulated/daily/*; do
-    if [ -d "$d" ]; then
-      echo "DAY $d:"
-      find "$d" -name "*.jsonl" -o -name "*.json" | while read -r f; do
-        printf "%s lines: " "$f"; wc -l < "$f"
-      done
-    fi
-  done
+docker run --rm "$IMG" sh -c '
+  set -e
+  echo "=== /app/data files in image ==="
+  find /app/data -maxdepth 4 -type f | sort
+  EXCLUDED_DAILY=$(find /app/data/daily -type f 2>/dev/null | wc -l | tr -d "[:space:]")
+  EXCLUDED_SIM=$(find /app/data/simulated/daily -type f 2>/dev/null | wc -l | tr -d "[:space:]")
+  echo "=== files under /app/data/daily (must be 0): ${EXCLUDED_DAILY} ==="
+  echo "=== files under /app/data/simulated/daily (must be 0): ${EXCLUDED_SIM} ==="
+  SAMPLE=$(find /app/data/sample/daily/2026-12-23 -type f 2>/dev/null | wc -l | tr -d "[:space:]")
+  echo "=== files under committed sample archive (must be > 0): ${SAMPLE} ==="
+  [ "$EXCLUDED_DAILY" = "0" ] || { echo "FAIL: generated daily archives present in image"; exit 1; }
+  [ "$EXCLUDED_SIM" = "0" ] || { echo "FAIL: generated simulated daily archives present in image"; exit 1; }
+  [ "$SAMPLE" -gt 0 ] || { echo "FAIL: committed sample archive missing from image"; exit 1; }
+  echo "PASS: image excludes generated daily archive trees and includes the committed sample"
 '
 log "=== done ==="

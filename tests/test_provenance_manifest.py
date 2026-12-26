@@ -7,12 +7,23 @@ These tests enforce the manifest field rules and the timestamp policy:
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gsi.config as config
+
+
+def _load_build_dataset_module():
+    path = Path("gold-history-analysis/scripts/build_dataset.py").resolve()
+    spec = importlib.util.spec_from_file_location("gold_history_build_dataset", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
 
 
 def _manifest() -> dict:
@@ -78,11 +89,29 @@ def test_config_identity_hash_not_recomputed_here() -> None:
     assert len(cfg["_sha256"]) == 64
 
 
-def test_timestamp_policy_applies_to_config_load_as_well() -> None:
-    # Configs carry their own timestamps; load one and confirm the config
-    # identity system is intact and does not hide timezone ambiguity here.
-    cfg = config.load_config(Path("configs/gsi-free-composite@0.1.0.json"))
-    assert cfg.get("_sha256")
+def test_timestamp_policy_rejects_naive_timestamps_and_converts_aware() -> None:
+    parse_ts = _load_build_dataset_module().parse_ts
+    # Z suffix and explicit offsets are accepted and normalized to UTC epoch.
+    assert parse_ts("2026-12-23T12:00:00Z") == datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc).timestamp()
+    assert parse_ts("2026-12-23T14:00:00+02:00") == datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc).timestamp()
+    assert parse_ts("2026-12-23T07:00:00-05:00") == datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc).timestamp()
+    # Naive timestamps are rejected; the old .astimezone() path silently
+    # interpreted them as host-local time.
+    for naive in ("2026-12-23T12:00:00", "2026-12-23T12:00:00.123456", "2026-12-23"):
+        try:
+            parse_ts(naive)
+        except ValueError as exc:
+            assert "naive" in str(exc).lower() or "timezone" in str(exc).lower()
+        else:
+            raise AssertionError(f"naive timestamp must be rejected: {naive!r}")
+    # Invalid ISO-8601 timestamps and non-string/empty inputs are rejected clearly.
+    for invalid in ("not-a-timestamp", "2026-13-40T25:61:00Z", "", "2026-12-23T12:00:00+99:99"):
+        try:
+            parse_ts(invalid)
+        except ValueError as exc:
+            assert str(exc)
+        else:
+            raise AssertionError(f"invalid timestamp must be rejected: {invalid!r}")
 
 
 def test_manifest_lists_research_outputs_requiring_reinterpretation() -> None:

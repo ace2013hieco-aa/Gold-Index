@@ -260,8 +260,13 @@ def gsi_hit_rates() -> None:
     w, h = 980, 380
     L, R, T, B = 64, 24, 70, 86
     body: list[str] = []
-    chart_title(body, "GSI directional hit rate: overlapping vs. non-overlapping samples",
-                "50% reference line. Drift-adjusted no-skill rates for these samples are 49.83-49.91%; Wilson 95% CIs are too narrow for overlapping data.", w)
+    subtitle = (
+        "50% reference line. Point estimates only; error bars are intentionally omitted because "
+        "Wilson intervals assume independence. See gsi_hit_bootstrap_sensitivity.csv for "
+        "exploratory block-bootstrap intervals under a chosen dependence model (not significance)."
+    )
+    chart_title(body, "GSI directional hit rate: all scored vs. non-overlapping samples",
+                subtitle, w)
     ylo, yhi = 47.0, 51.5
     def y_of(v): return T + (yhi - v) / (yhi - ylo) * (h - T - B)
     for gv in [47, 48, 49, 50, 51]:
@@ -273,24 +278,16 @@ def gsi_hit_rates() -> None:
     for mode in ("same_session", "continuous"):
         for hz in (15, 30, 60):
             r = next(x for x in rows if x["mode"] == mode and int(x["horizon_min"]) == hz)
-            groups.append((f"{'Same' if mode == 'same_session' else 'Cont'} {hz}m all", float(r["hit_rate_pct"]),
-                           float(r["hit_ci95_low_pct"]), float(r["hit_ci95_high_pct"])))
-            groups.append((f"{'Same' if mode == 'same_session' else 'Cont'} {hz}m non-ov", float(r["nonoverlap_hit_rate_pct"]),
-                           float(r["nonoverlap_ci95_low_pct"]), float(r["nonoverlap_ci95_high_pct"])))
+            groups.append((f"{'Same' if mode == 'same_session' else 'Cont'} {hz}m all", float(r["hit_rate_pct"])))
+            groups.append((f"{'Same' if mode == 'same_session' else 'Cont'} {hz}m non-ov", float(r["nonoverlap_hit_rate_pct"])))
     n = len(groups)
     slot = (w - L - R) / n
     bw = slot * 0.72
-    for i, (lab, v, lo, hi) in enumerate(groups):
+    for i, (lab, v) in enumerate(groups):
         cx = L + slot * (i + 0.5)
         col = BLUE if i % 2 == 0 else "#60a5fa"
         yv = y_of(v)
         body.append(rect(cx - bw / 2, yv, bw, y_of(ylo) - yv, col, rx=2))
-        # clipped error bar (only if within y range; note visually)
-        ylo_c, yhi_c = max(ylo, lo), min(yhi, hi)
-        if yhi_c > ylo_c:
-            body.append(line(cx, y_of(ylo_c), cx, y_of(yhi_c), "#111827", 1.2))
-            body.append(line(cx - 3, y_of(yhi_c), cx + 3, y_of(yhi_c), "#111827", 1.2))
-            body.append(line(cx - 3, y_of(ylo_c), cx + 3, y_of(ylo_c), "#111827", 1.2))
         body.append(text(cx, yv - 5, f"{v:.2f}", "middle", 9, INK, "600",
                          extra='paint-order="stroke" stroke="#ffffff" stroke-width="3.2" stroke-linejoin="round"'))
         short = lab.replace("Same ", "S ").replace("Cont ", "C ")

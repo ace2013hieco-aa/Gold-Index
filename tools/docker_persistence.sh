@@ -1,104 +1,96 @@
 #!/usr/bin/env bash
-# CRITICAL 3B — Docker persistence verification (reproducible).
-# Run from the project root. Uses the shared Dockerfile machine.
+# CRITICAL 3B - controlled LIVE-mode Docker persistence check (reproducible).
+# Fetches one real cycle from the existing approved free Gold-API.com source via
+# run.py collect into named volumes that start empty (never touches host data),
+# verifies the resulting LIVE daily archive inside containers, recreates the
+# container on the same volumes and proves manifest/checksum content is
+# identical. Requires outbound network access to api.gold-api.com.
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$ROOT"
 
 IMG="gsi-step0a:0.1.0"
-RUNTIME_VOL="gsi-step0a-runtime-$(date +%Y%m%d%H%M%S)"
-DATA_VOL="gsi-step0a-data-$(date +%Y%m%d%H%M%S)"
-PORT=18765
-SAMPLE_DATE="2026-12-23"
+STAMP="$(date +%Y%m%d%H%M%S)"
+DATA_VOL="gsi-step0a-live-data-$STAMP"
+RUNTIME_VOL="gsi-step0a-live-runtime-$STAMP"
+DAY=""
 
 log() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$*" >&2; exit 1; }
-
 need() { command -v "$1" >/dev/null 2>&1 || die "need $1"; }
 need docker
 
 cleanup() {
   log "--- cleanup ---"
-  docker rm -f "gsi-step0a-runtime-${RUNTIME_VOL#gsi-step0a-runtime-}" >/dev/null 2>&1 || true
-  docker rm -f "gsi-step0a-data-${DATA_VOL#gsi-step0a-data-}" >/dev/null 2>&1 || true
-  docker volume rm "$RUNTIME_VOL" "$DATA_VOL" >/dev/null 2>&1 || true
+  docker volume rm "$DATA_VOL" "$RUNTIME_VOL" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 log "=== build ==="
 docker build -t "$IMG" . >/dev/null
 
-log "=== image exclusion check ==="
-docker run --rm "$IMG" bash -c '
-  echo "data tree in image:"
-  ls -la /app/data || true
-  echo "daily/ in image:"
-  ls -la /app/data/daily 2>/dev/null || echo "no data/daily in image"
-  echo "sample/ in image:"
-  ls -la /app/data/sample 2>/dev/null || echo "no data/sample in image"
+log "=== create fresh named volumes (no pre-existing data) ==="
+docker volume create "$DATA_VOL" >/dev/null
+docker volume create "$RUNTIME_VOL" >/dev/null
+
+log "=== collect one LIVE cycle from existing approved free Gold-API source ==="
+docker run --rm \
+  -v "${RUNTIME_VOL}:/app/runtime" \
+  -v "${DATA_VOL}:/app/data" \
+  "$IMG" python run.py collect --cycles 1 --json
+
+log "=== live data volume contents BEFORE recreation ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" sh -c '
+  echo "/app/data/daily:"; ls -la /app/data/daily
+  echo "/app/runtime:"; ls -la /app/runtime
 '
 
-log "=== create named volumes ==="
-docker volume create "$RUNTIME_VOL" >/dev/null
-docker volume create "$DATA_VOL" >/dev/null
+DAY="$(docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" sh -c '
+  ls -1 /app/data/daily 2>/dev/null | grep -E "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" | tail -n 1
+')"
+[ -n "$DAY" ] || die "no LIVE daily archive directory was written to the data volume"
+ARCHIVE_DIR="/app/data/daily/$DAY"
 
-log "=== run live container long enough to write one archive day ==="
-docker run -d --name "gsi-step0a-runtime-${RUNTIME_VOL#gsi-step0a-runtime-}" \
-  -p "127.0.0.1:${PORT}:8765" \
-  -v "${RUNTIME_VOL}:/app/runtime" \
-  -v "${DATA_VOL}:/app/data" \
-  "$IMG" >/dev/null
+log "=== exact LIVE archive date folder: $ARCHIVE_DIR ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" \
+  sh -c "test -d '$ARCHIVE_DIR' && echo 'archive exists: $ARCHIVE_DIR'"
 
-START=$(date +%s)
-# Wait for the server to start and the collector to accumulate one UTC day folder.
-# We poll /api/health and then check for a data/daily folder on the volume.
-for i in $(seq 1 60); do
-  if curl -f -s "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 3
-done
+log "=== verify LIVE archive BEFORE recreation (container-side) ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" \
+  sh -c "python tools/verify_archive.py '$ARCHIVE_DIR'"
 
-# Let the collector run a bit so a current UTC day gets written.
-sleep 30
+BEFORE="$(docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" sh -c "
+  sha256sum '$ARCHIVE_DIR/manifest.json' '$ARCHIVE_DIR/checksums.sha256'
+")"
+log "=== LIVE manifest/checksums sha256 BEFORE recreation ==="
+printf '%s\n' "$BEFORE"
 
-# Check the volume for a daily archive.
-docker run --rm \
-  -v "${DATA_VOL}:/data:ro" \
-  "$IMG" bash -c "echo daily dirs on data volume:; ls -d /data/daily/* 2>/dev/null || echo no daily dirs"
+log "=== recreate container with same named volumes ==="
+docker run --rm -v "${RUNTIME_VOL}:/app/runtime" -v "${DATA_VOL}:/app/data" \
+  "$IMG" python run.py status --json >/dev/null
 
-log "=== stop and remove the container ==="
-docker rm -f "gsi-step0a-runtime-${RUNTIME_VOL#gsi-step0a-runtime-}" >/dev/null
+log "=== live data volume contents AFTER recreation ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" sh -c '
+  echo "/app/data/daily:"; ls -la /app/data/daily
+  echo "/app/runtime:"; ls -la /app/runtime
+'
 
-log "=== recreate container with the same volumes ==="
-docker run -d --name "gsi-step0a-runtime-${RUNTIME_VOL#gsi-step0a-runtime-}" \
-  -p "127.0.0.1:${PORT}:8765" \
-  -v "${RUNTIME_VOL}:/app/runtime" \
-  -v "${DATA_VOL}:/app/data" \
-  "$IMG" >/dev/null
+log "=== check same LIVE archive date folder exists AFTER recreation: $ARCHIVE_DIR ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" \
+  sh -c "test -d '$ARCHIVE_DIR' && echo 'archive exists: $ARCHIVE_DIR'"
 
-for i in $(seq 1 60); do
-  if curl -f -s "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 3
-done
+log "=== verify LIVE archive AFTER recreation (container-side) ==="
+docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" \
+  sh -c "python tools/verify_archive.py '$ARCHIVE_DIR'"
 
-log "=== verify archive survived ==="
-docker run --rm \
-  -v "${DATA_VOL}:/data:ro" \
-  "$IMG" bash -c "echo daily dirs after recreation:; ls -d /data/daily/* 2>/dev/null || echo no daily dirs"
+AFTER="$(docker run --rm -v "${DATA_VOL}:/app/data" "$IMG" sh -c "
+  sha256sum '$ARCHIVE_DIR/manifest.json' '$ARCHIVE_DIR/checksums.sha256'
+")"
+log "=== LIVE manifest/checksums sha256 AFTER recreation ==="
+printf '%s\n' "$AFTER"
 
-# If a live daily archive exists, verify it from the mounted volume on the host path.
-HOST_DATA="$(docker volume inspect -f '{{.Mountpoint}}' "$DATA_VOL")"
-if [ -d "$HOST_DATA/daily" ] && ls "$HOST_DATA/daily"/* >/dev/null 2>&1; then
-  DAY=$(ls -d "$HOST_DATA/daily"/* | head -1 | xargs basename)
-  log "=== verify day ${DAY} from host volume path ==="
-  python tools/verify_archive.py "$HOST_DATA/daily/$DAY"
-else
-  log "NOTE: no live daily archive found on the data volume before this run ended."
-  log "To fully verify persistence, run the container long enough for a UTC day to finalize,"
-  log "or write a simulated archive explicitly onto the same data volume."
-fi
+log "=== compare manifest/checksum content before vs after ==="
+[ "$BEFORE" = "$AFTER" ] || die "LIVE manifest/checksums content changed across container recreation"
+log "IDENTICAL: LIVE manifest.json and checksums.sha256 hashes match before and after recreation"
 
 log "=== done ==="

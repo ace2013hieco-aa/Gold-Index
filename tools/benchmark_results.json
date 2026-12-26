@@ -1,49 +1,868 @@
 {
-  "methodology": "Synthetic microbenchmark on a temporary SQLite store. No live disk activity measured.",
+  "schema_version": "gsi.benchmark-archive/0.2",
+  "generated_utc": "2026-12-26T07:07:58Z",
   "synthetic": true,
-  "dataset_note": "One fake gold endpoint per cycle, 30-second cadence, 288 cycles/day, deterministic prices.",
+  "python": "3.14.1",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "psutil_available": true,
+  "methodology": {
+    "kind": "synthetic_microbenchmark_isolated_simulated_store",
+    "temporary_store": "fresh tempfile directory per case outside the repository",
+    "database": "runtime/simulated.sqlite3 (SIMULATED mode; never runtime/live.sqlite3)",
+    "archive_root": "data/simulated/daily",
+    "workload_scale": "288 one-endpoint cycles per UTC date on a 30-second cadence (2.4 observable hours per date), scaled synthetic dates, not a full 24-hour multi-endpoint production capture",
+    "sync_calls": "gsi.archive.sync_archives(root, conn, configs, db.MODE_SIMULATED, ...)",
+    "wall_clock": "time.perf_counter delta around the sync call (includes instrumentation wrappers)",
+    "cpu": "time.process_time delta around the sync call (psutil unavailable falls back to process_time only)",
+    "memory": "psutil process RSS sampled immediately before/after the phase; not a peak measurement",
+    "process_io": "psutil.Process.io_counters read_bytes/write_bytes delta around the phase (process-wide; includes SQLite/WAL, audit log, archive staging and runtime overhead; null if psutil or the counters are unavailable)",
+    "archive_atomic_write_bytes": "exact bytes passed to gsi.archive._atomic_write during the phase; counts staged content/manifest/checksum writes, not deleted prior trees, audit-log appends or SQLite writes",
+    "serialization": "time and bytes inside gsi.archive._json_bytes wrappers during the phase",
+    "hashing": "time and bytes inside gsi.archive._sha256_bytes wrappers during the phase",
+    "archive_day_tree_bytes_after": "sum of file sizes under data/simulated/daily/<YYYY-MM-DD> after the phase; reported as tree size context only, never as bytes written"
+  },
+  "dataset_note": "Synthetic deterministic fixture: 288 cycles per UTC date, single fake gold_usd endpoint, 30-second cadence, one seeded deterministic path; SIMULATED mode only in a fresh temporary directory per case.",
   "cases": [
     {
       "case": "1_day",
       "days": 1,
       "cycles_per_day": 288,
       "total_cycles": 288,
-      "inserted_cycles": 288,
-      "configs": 1,
-      "insert_and_rebuild_seconds": 0.0292,
-      "sync_seconds": 0.0709,
-      "archives_scanned": 1,
-      "archives_skipped": 0,
-      "archives_written": 1,
-      "bytes_written_estimate": 405891
+      "configs": [
+        "gsi-free-composite@0.1.0",
+        "gsi-momentum-baseline@0.1.0"
+      ],
+      "store": {
+        "mode": "SIMULATED",
+        "isolated_temp_store": true,
+        "database_filename": "simulated.sqlite3",
+        "live_database_present": false
+      },
+      "setup": {
+        "populate_and_first_rebuild_seconds": 0.363917,
+        "inserted_cycles": 288,
+        "inserted_cycles_simulated": true,
+        "first_rebuild": {
+          "run_id": "ae78638c195a470eb34b45bd78bfb5c9",
+          "cycles": 288,
+          "snapshots_written": 576,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 138,
+          "outcomes": {
+            "resolved_now": 204,
+            "pending": 51,
+            "unresolved": 159,
+            "frozen_resolved": 0
+          }
+        },
+        "initial_lifecycle_statuses": {
+          "first_creation": {
+            "OPEN": 1
+          }
+        }
+      },
+      "state_advance": {
+        "wall_seconds": 0.215414,
+        "cpu_seconds": 0.1875,
+        "rebuild": {
+          "run_id": "e6809413c985436bad97f413a870b2f0",
+          "cycles": 288,
+          "snapshots_written": 0,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 138,
+          "outcomes": {
+            "resolved_now": 0,
+            "pending": 0,
+            "unresolved": 210,
+            "frozen_resolved": 204
+          }
+        },
+        "process_io_read_bytes": 0,
+        "process_io_write_bytes": 53560
+      },
+      "phases": [
+        {
+          "phase": "first_creation",
+          "total_sync_seconds": 0.438457,
+          "cpu_seconds": 0.375,
+          "serialization_calls": 2720,
+          "serialization_bytes": 6412892,
+          "serialization_seconds": 0.077846,
+          "hashing_calls": 28,
+          "hashing_bytes": 32167677,
+          "hashing_seconds": 0.019272,
+          "archive_atomic_write_calls": 8,
+          "archive_atomic_write_bytes": 6413498,
+          "archive_atomic_write_seconds": 0.015093,
+          "unaccounted_sync_seconds": 0.326245,
+          "rss_before_bytes": 67825664,
+          "rss_after_bytes": 96940032,
+          "rss_delta_bytes": 29114368,
+          "process_io_read_bytes": 38488316,
+          "process_io_write_bytes": 13404620,
+          "archive_day_tree_bytes_after": 6413498,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 1,
+          "archives_written_rebuilt": 1,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "OPEN": 1
+          },
+          "sync_summary_written": 1,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "unchanged_resync_open",
+          "total_sync_seconds": 0.165172,
+          "cpu_seconds": 0.15625,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 13,
+          "hashing_bytes": 12823344,
+          "hashing_seconds": 0.00757,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 0.157602,
+          "rss_before_bytes": 95924224,
+          "rss_after_bytes": 99741696,
+          "rss_delta_bytes": 3817472,
+          "process_io_read_bytes": 25643898,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 6413498,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 1,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 1,
+          "archives_not_written_total": 1,
+          "archives_skipped_unchanged_fingerprint": 1,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "unchanged_fingerprint": 1
+          },
+          "statuses": {
+            "OPEN": 1
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 1,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalize_existing_days",
+          "total_sync_seconds": 0.625046,
+          "cpu_seconds": 0.609375,
+          "serialization_calls": 2720,
+          "serialization_bytes": 6414352,
+          "serialization_seconds": 0.072468,
+          "hashing_calls": 60,
+          "hashing_bytes": 64233461,
+          "hashing_seconds": 0.037774,
+          "archive_atomic_write_calls": 8,
+          "archive_atomic_write_bytes": 6414958,
+          "archive_atomic_write_seconds": 0.014,
+          "unaccounted_sync_seconds": 0.500804,
+          "rss_before_bytes": 99143680,
+          "rss_after_bytes": 105664512,
+          "rss_delta_bytes": 6520832,
+          "process_io_read_bytes": 76916296,
+          "process_io_write_bytes": 6419237,
+          "archive_day_tree_bytes_after": 6414958,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 1,
+          "archives_written_rebuilt": 1,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 1
+          },
+          "sync_summary_written": 1,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_skip",
+          "total_sync_seconds": 0.163026,
+          "cpu_seconds": 0.15625,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 13,
+          "hashing_bytes": 12826235,
+          "hashing_seconds": 0.007173,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 0.155854,
+          "rss_before_bytes": 104628224,
+          "rss_after_bytes": 106778624,
+          "rss_delta_bytes": 2150400,
+          "process_io_read_bytes": 25637392,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 6414958,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 1,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 1,
+          "archives_not_written_total": 1,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 1,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "finalized": 1
+          },
+          "statuses": {
+            "FINALIZED": 1
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 1,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_content_verify",
+          "total_sync_seconds": 0.266385,
+          "cpu_seconds": 0.265625,
+          "serialization_calls": 2719,
+          "serialization_bytes": 6411883,
+          "serialization_seconds": 0.076783,
+          "hashing_calls": 21,
+          "hashing_bytes": 25760538,
+          "hashing_seconds": 0.015351,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 0.174251,
+          "rss_before_bytes": 105525248,
+          "rss_after_bytes": 105623552,
+          "rss_delta_bytes": 98304,
+          "process_io_read_bytes": 25653076,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 6414958,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 1,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 1,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 1,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 1
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 1,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        }
+      ],
+      "archive_day_tree_bytes_final": 6414958
     },
     {
       "case": "7_days",
       "days": 7,
       "cycles_per_day": 288,
       "total_cycles": 2016,
-      "inserted_cycles": 2016,
-      "configs": 1,
-      "insert_and_rebuild_seconds": 0.1374,
-      "sync_seconds": 0.415,
-      "archives_scanned": 7,
-      "archives_skipped": 0,
-      "archives_written": 6,
-      "bytes_written_estimate": 2761201
+      "configs": [
+        "gsi-free-composite@0.1.0",
+        "gsi-momentum-baseline@0.1.0"
+      ],
+      "store": {
+        "mode": "SIMULATED",
+        "isolated_temp_store": true,
+        "database_filename": "simulated.sqlite3",
+        "live_database_present": false
+      },
+      "setup": {
+        "populate_and_first_rebuild_seconds": 0.508209,
+        "inserted_cycles": 2016,
+        "inserted_cycles_simulated": true,
+        "first_rebuild": {
+          "run_id": "16af2e6c0e744f6983fae94caff8ae27",
+          "cycles": 2016,
+          "snapshots_written": 576,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 138,
+          "outcomes": {
+            "resolved_now": 204,
+            "pending": 51,
+            "unresolved": 159,
+            "frozen_resolved": 0
+          }
+        },
+        "initial_lifecycle_statuses": {
+          "first_creation": {
+            "OPEN": 7
+          }
+        }
+      },
+      "state_advance": {
+        "wall_seconds": 2.700564,
+        "cpu_seconds": 2.5625,
+        "rebuild": {
+          "run_id": "ac2a925cd9934461b290039e501ca4f0",
+          "cycles": 2016,
+          "snapshots_written": 3456,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 1146,
+          "outcomes": {
+            "resolved_now": 1764,
+            "pending": 0,
+            "unresolved": 1470,
+            "frozen_resolved": 204
+          }
+        },
+        "process_io_read_bytes": 239772856,
+        "process_io_write_bytes": 187658298
+      },
+      "phases": [
+        {
+          "phase": "first_creation",
+          "total_sync_seconds": 0.810164,
+          "cpu_seconds": 0.5625,
+          "serialization_calls": 6188,
+          "serialization_bytes": 8833632,
+          "serialization_seconds": 0.107839,
+          "hashing_calls": 196,
+          "hashing_bytes": 44298071,
+          "hashing_seconds": 0.027104,
+          "archive_atomic_write_calls": 56,
+          "archive_atomic_write_bytes": 8837874,
+          "archive_atomic_write_seconds": 0.072609,
+          "unaccounted_sync_seconds": 0.602613,
+          "rss_before_bytes": 144228352,
+          "rss_after_bytes": 163368960,
+          "rss_delta_bytes": 19140608,
+          "process_io_read_bytes": 51160782,
+          "process_io_write_bytes": 15890802,
+          "archive_day_tree_bytes_after": 8837874,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 7,
+          "archives_written_rebuilt": 7,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "OPEN": 7
+          },
+          "sync_summary_written": 7,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "unchanged_resync_open",
+          "total_sync_seconds": 0.261872,
+          "cpu_seconds": 0.265625,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 91,
+          "hashing_bytes": 17651734,
+          "hashing_seconds": 0.011039,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 0.250833,
+          "rss_before_bytes": 161296384,
+          "rss_after_bytes": 164671488,
+          "rss_delta_bytes": 3375104,
+          "process_io_read_bytes": 35346764,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 8837874,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 7,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 7,
+          "archives_not_written_total": 7,
+          "archives_skipped_unchanged_fingerprint": 7,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "unchanged_fingerprint": 7
+          },
+          "statuses": {
+            "OPEN": 7
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 7,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalize_existing_days",
+          "total_sync_seconds": 3.913154,
+          "cpu_seconds": 3.5625,
+          "serialization_calls": 19580,
+          "serialization_bytes": 45155888,
+          "serialization_seconds": 0.551589,
+          "hashing_calls": 420,
+          "hashing_bytes": 306981918,
+          "hashing_seconds": 0.206655,
+          "archive_atomic_write_calls": 56,
+          "archive_atomic_write_bytes": 45160130,
+          "archive_atomic_write_seconds": 0.113949,
+          "unaccounted_sync_seconds": 3.040961,
+          "rss_before_bytes": 340652032,
+          "rss_after_bytes": 482770944,
+          "rss_delta_bytes": 142118912,
+          "process_io_read_bytes": 422070274,
+          "process_io_write_bytes": 142492525,
+          "archive_day_tree_bytes_after": 45160130,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 7,
+          "archives_written_rebuilt": 7,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 7
+          },
+          "sync_summary_written": 7,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_skip",
+          "total_sync_seconds": 1.223335,
+          "cpu_seconds": 1.21875,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 91,
+          "hashing_bytes": 90294489,
+          "hashing_seconds": 0.054213,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 1.169122,
+          "rss_before_bytes": 482041856,
+          "rss_after_bytes": 484970496,
+          "rss_delta_bytes": 2928640,
+          "process_io_read_bytes": 182842728,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 45160130,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 7,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 7,
+          "archives_not_written_total": 7,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 7,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "finalized": 7
+          },
+          "statuses": {
+            "FINALIZED": 7
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 7,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_content_verify",
+          "total_sync_seconds": 2.085223,
+          "cpu_seconds": 2.078125,
+          "serialization_calls": 19573,
+          "serialization_bytes": 45138601,
+          "serialization_seconds": 0.572053,
+          "hashing_calls": 147,
+          "hashing_bytes": 181383961,
+          "hashing_seconds": 0.114939,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 1.39823,
+          "rss_before_bytes": 483532800,
+          "rss_after_bytes": 482574336,
+          "rss_delta_bytes": -958464,
+          "process_io_read_bytes": 196846148,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 45160130,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 7,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 7,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 7,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 7
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 7,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        }
+      ],
+      "archive_day_tree_bytes_final": 45160130
     },
     {
       "case": "30_days",
       "days": 30,
       "cycles_per_day": 288,
       "total_cycles": 8640,
-      "inserted_cycles": 8640,
-      "configs": 1,
-      "insert_and_rebuild_seconds": 0.6355,
-      "sync_seconds": 2.0686,
-      "archives_scanned": 30,
-      "archives_skipped": 0,
-      "archives_written": 23,
-      "bytes_written_estimate": 11800799
+      "configs": [
+        "gsi-free-composite@0.1.0",
+        "gsi-momentum-baseline@0.1.0"
+      ],
+      "store": {
+        "mode": "SIMULATED",
+        "isolated_temp_store": true,
+        "database_filename": "simulated.sqlite3",
+        "live_database_present": false
+      },
+      "setup": {
+        "populate_and_first_rebuild_seconds": 1.107033,
+        "inserted_cycles": 8640,
+        "inserted_cycles_simulated": true,
+        "first_rebuild": {
+          "run_id": "f2dfcbbd3f5749ca811f4005d7654f54",
+          "cycles": 8640,
+          "snapshots_written": 576,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 138,
+          "outcomes": {
+            "resolved_now": 204,
+            "pending": 51,
+            "unresolved": 159,
+            "frozen_resolved": 0
+          }
+        },
+        "initial_lifecycle_statuses": {
+          "first_creation": {
+            "OPEN": 30
+          }
+        }
+      },
+      "state_advance": {
+        "wall_seconds": 12.669575,
+        "cpu_seconds": 12.046875,
+        "rebuild": {
+          "run_id": "7c9f008c363642d8ae2c1db33db1a449",
+          "cycles": 8640,
+          "snapshots_written": 16704,
+          "outcomes_cleared": 0,
+          "valid_snapshots": 5010,
+          "outcomes": {
+            "resolved_now": 8526,
+            "pending": 0,
+            "unresolved": 6300,
+            "frozen_resolved": 204
+          }
+        },
+        "process_io_read_bytes": 1098094167,
+        "process_io_write_bytes": 856550199
+      },
+      "phases": [
+        {
+          "phase": "first_creation",
+          "total_sync_seconds": 2.868119,
+          "cpu_seconds": 2.03125,
+          "serialization_calls": 19482,
+          "serialization_bytes": 18124045,
+          "serialization_seconds": 0.245716,
+          "hashing_calls": 840,
+          "hashing_bytes": 90857891,
+          "hashing_seconds": 0.061776,
+          "archive_atomic_write_calls": 240,
+          "archive_atomic_write_bytes": 18142225,
+          "archive_atomic_write_seconds": 0.341799,
+          "unaccounted_sync_seconds": 2.218829,
+          "rss_before_bytes": 564051968,
+          "rss_after_bytes": 551641088,
+          "rss_delta_bytes": -12410880,
+          "process_io_read_bytes": 279114629,
+          "process_io_write_bytes": 25409416,
+          "archive_day_tree_bytes_after": 18142225,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 30,
+          "archives_written_rebuilt": 30,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "OPEN": 30
+          },
+          "sync_summary_written": 30,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "unchanged_resync_open",
+          "total_sync_seconds": 0.61277,
+          "cpu_seconds": 0.609375,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 390,
+          "hashing_bytes": 36182374,
+          "hashing_seconds": 0.024527,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 0.588243,
+          "rss_before_bytes": 551641088,
+          "rss_after_bytes": 551686144,
+          "rss_delta_bytes": 45056,
+          "process_io_read_bytes": 84592131,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 18142225,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 30,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 30,
+          "archives_not_written_total": 30,
+          "archives_skipped_unchanged_fingerprint": 30,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "unchanged_fingerprint": 30
+          },
+          "statuses": {
+            "OPEN": 30
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 30,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalize_existing_days",
+          "total_sync_seconds": 17.101629,
+          "cpu_seconds": 15.453125,
+          "serialization_calls": 84210,
+          "serialization_bytes": 193691838,
+          "serialization_seconds": 2.359455,
+          "hashing_calls": 1800,
+          "hashing_bytes": 1237747475,
+          "hashing_seconds": 0.763723,
+          "archive_atomic_write_calls": 240,
+          "archive_atomic_write_bytes": 193710018,
+          "archive_atomic_write_seconds": 0.513766,
+          "unaccounted_sync_seconds": 13.464685,
+          "rss_before_bytes": 1242525696,
+          "rss_after_bytes": 1809489920,
+          "rss_delta_bytes": 566964224,
+          "process_io_read_bytes": 1980014808,
+          "process_io_write_bytes": 616413415,
+          "archive_day_tree_bytes_after": 193710018,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 30,
+          "archives_written_rebuilt": 30,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 0,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 30
+          },
+          "sync_summary_written": 30,
+          "sync_summary_unchanged": 0,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_skip",
+          "total_sync_seconds": 5.379944,
+          "cpu_seconds": 5.359375,
+          "serialization_calls": 0,
+          "serialization_bytes": 0,
+          "serialization_seconds": 0.0,
+          "hashing_calls": 390,
+          "hashing_bytes": 387309579,
+          "hashing_seconds": 0.233897,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 5.146047,
+          "rss_before_bytes": 1809489920,
+          "rss_after_bytes": 1810108416,
+          "rss_delta_bytes": 618496,
+          "process_io_read_bytes": 790247714,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 193710018,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 30,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 30,
+          "archives_not_written_total": 30,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 30,
+          "archives_verified_unchanged_content": 0,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {
+            "finalized": 30
+          },
+          "statuses": {
+            "FINALIZED": 30
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 30,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        },
+        {
+          "phase": "finalized_resync_content_verify",
+          "total_sync_seconds": 9.806554,
+          "cpu_seconds": 9.796875,
+          "serialization_calls": 84180,
+          "serialization_bytes": 193617741,
+          "serialization_seconds": 2.319451,
+          "hashing_calls": 630,
+          "hashing_bytes": 778073148,
+          "hashing_seconds": 0.465191,
+          "archive_atomic_write_calls": 0,
+          "archive_atomic_write_bytes": 0,
+          "archive_atomic_write_seconds": 0.0,
+          "unaccounted_sync_seconds": 7.021912,
+          "rss_before_bytes": 1809059840,
+          "rss_after_bytes": 1809027072,
+          "rss_delta_bytes": -32768,
+          "process_io_read_bytes": 1047783194,
+          "process_io_write_bytes": 0,
+          "archive_day_tree_bytes_after": 193710018,
+          "measurement_limits": {
+            "rss": "before/after samples only; not peak memory",
+            "process_io": "process-wide OS counters (includes SQLite/WAL, audit log and runtime)",
+            "atomic_write_bytes": "content/manifest/checksum writes only; not SQLite/audit or deletions"
+          },
+          "archives_scanned": 30,
+          "archives_written_rebuilt": 0,
+          "archives_skipped_total": 0,
+          "archives_not_written_total": 30,
+          "archives_skipped_unchanged_fingerprint": 0,
+          "archives_skipped_finalized": 0,
+          "archives_verified_unchanged_content": 30,
+          "archives_revision_recorded": 0,
+          "archives_integrity_error": 0,
+          "skip_reasons": {},
+          "statuses": {
+            "FINALIZED": 30
+          },
+          "sync_summary_written": 0,
+          "sync_summary_unchanged": 30,
+          "sync_summary_revisions": 0,
+          "sync_summary_integrity_errors": 0
+        }
+      ],
+      "archive_day_tree_bytes_final": 193710018
     }
-  ]
+  ],
+  "interpretation": "Measurements are for the synthetic workload only. Counts show whether first creation, unchanged open-day fingerprint skips, finalized manifest skips and finalized content verification perform as designed. No production throughput, live collector disk activity, or full-size dataset performance is claimed."
 }

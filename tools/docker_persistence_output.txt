@@ -1,0 +1,123 @@
+=== build ===
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.49kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12.10-slim-bookworm
+#2 DONE 0.6s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 305B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/python:3.12.10-slim-bookworm@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db
+#4 resolve docker.io/library/python:3.12.10-slim-bookworm@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 17.10kB 0.0s done
+#5 DONE 0.0s
+
+#6 [2/4] WORKDIR /app
+#6 CACHED
+
+#7 [3/4] COPY --chown=10001:10001 . .
+#7 DONE 0.1s
+
+#8 [4/4] RUN groupadd --system --gid 10001 gsi     && useradd --system --uid 10001 --gid gsi --home-dir /app --shell /usr/sbin/nologin gsi     && mkdir -p /app/runtime /app/exports/live /app/exports/simulated         /app/data/daily /app/data/simulated/daily     && chown -R gsi:gsi /app/runtime /app/exports /app/data
+#8 0.187 useradd warning: gsi's uid 10001 is greater than SYS_UID_MAX 999
+#8 DONE 0.2s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 1.5s done
+#9 exporting manifest sha256:c57941e8b8c762bac2cd158bcbfcfcaff0fb4c200ef0b90535cbcfd4d3c93e45 done
+#9 exporting config sha256:2574e54e0ed222678eff694591ed93cd2e8e47db1a53722fb1648abade9dd170 done
+#9 exporting attestation manifest sha256:3be956465edeb5cd900867fb1a8e311a469c71c24cbf38dc2848834c6c4ece9c done
+#9 exporting manifest list sha256:72b983b39c852e488dd31f30dea018936ff2e9cb431af2cbf2bc393528ec1266 done
+#9 naming to docker.io/library/gsi-step0a:0.1.0 done
+#9 unpacking to docker.io/library/gsi-step0a:0.1.0
+#9 unpacking to docker.io/library/gsi-step0a:0.1.0 0.2s done
+#9 DONE 1.8s
+=== create named volumes ===
+=== generate simulated store + archive onto data volume ===
+SIMULATED DATA — synthetic fixture for software demonstration only; not real market observations.
+Generated isolated simulated store: /app/runtime/simulated.sqlite3
+  seed=20261223 minutes=300 cycles=600 start=2026-12-23T15:59:57.600000Z end=2026-12-23T20:59:30.000000Z
+  snapshots=1200 evaluated=900 outcomes={'resolved_now': 2280, 'pending': 0, 'unresolved': 420, 'frozen_resolved': 0}
+  exports written to /app/exports/simulated
+  The live database at runtime/live.sqlite3 was not touched.
+=== list data volume contents BEFORE recreation ===
+/app/data contents:
+total 20
+drwxr-xr-x 5 gsi  gsi  4096 Dec 26 06:56 .
+drwxr-xr-x 1 root root 4096 Dec 26 06:56 ..
+drwxr-xr-x 2 gsi  gsi  4096 Dec 26 06:56 daily
+drwxr-xr-x 3 gsi  gsi  4096 Dec 26 06:56 sample
+drwxr-xr-x 3 gsi  gsi  4096 Dec 26 06:56 simulated
+--- /app/data/simulated/daily ---
+total 20
+drwxr-xr-x 5 gsi gsi 4096 Dec 26 06:56 .
+drwxr-xr-x 3 gsi gsi 4096 Dec 26 06:56 ..
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 2026-12-23
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 _audit
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 _locks
+=== check exact archive date folder exists BEFORE recreation: /app/data/simulated/daily/2026-12-23 ===
+archive exists: /app/data/simulated/daily/2026-12-23
+=== verify archive BEFORE recreation (container-side) ===
+/app/data/simulated/daily/2026-12-23 (2026-12-23)
+  ok=True lifecycle=FINALIZED errors=0
+  mode=SIMULATED app=0.1.0 schema_version=1 records={'factor_observations.jsonl': 2400, 'forward_outcomes.jsonl': 2700, 'gsi_snapshots.jsonl': 1200, 'raw_market_data.jsonl': 4800, 'source_health.jsonl': 4800}
+  config gsi-free-composite@0.1.0 sha256=d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002
+  config gsi-momentum-baseline@0.1.0 sha256=6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36
+=== manifest/checksums sha256 BEFORE recreation ===
+3fc261107a6ca3f17c03e21bd54988bc668226eada3aa96784faa29e1fd19a7e  /app/data/simulated/daily/2026-12-23/manifest.json
+6d40a9a12fc7d54c2dc5a7b55a87aa93d1e298fc70b09204d8994ccef822f312  /app/data/simulated/daily/2026-12-23/checksums.sha256
+=== recreate container with same named volumes ===
+=== list data volume contents AFTER recreation ===
+/app/data contents:
+total 20
+drwxr-xr-x 5 gsi  gsi  4096 Dec 26 06:56 .
+drwxr-xr-x 1 root root 4096 Dec 26 06:56 ..
+drwxr-xr-x 2 gsi  gsi  4096 Dec 26 06:56 daily
+drwxr-xr-x 3 gsi  gsi  4096 Dec 26 06:56 sample
+drwxr-xr-x 3 gsi  gsi  4096 Dec 26 06:56 simulated
+--- /app/data/simulated/daily ---
+total 20
+drwxr-xr-x 5 gsi gsi 4096 Dec 26 06:56 .
+drwxr-xr-x 3 gsi gsi 4096 Dec 26 06:56 ..
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 2026-12-23
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 _audit
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 06:56 _locks
+=== check exact archive date folder exists AFTER recreation: /app/data/simulated/daily/2026-12-23 ===
+archive exists: /app/data/simulated/daily/2026-12-23
+=== verify archive AFTER recreation (container-side) ===
+/app/data/simulated/daily/2026-12-23 (2026-12-23)
+  ok=True lifecycle=FINALIZED errors=0
+  mode=SIMULATED app=0.1.0 schema_version=1 records={'factor_observations.jsonl': 2400, 'forward_outcomes.jsonl': 2700, 'gsi_snapshots.jsonl': 1200, 'raw_market_data.jsonl': 4800, 'source_health.jsonl': 4800}
+  config gsi-free-composite@0.1.0 sha256=d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002
+  config gsi-momentum-baseline@0.1.0 sha256=6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36
+=== manifest/checksums sha256 AFTER recreation ===
+3fc261107a6ca3f17c03e21bd54988bc668226eada3aa96784faa29e1fd19a7e  /app/data/simulated/daily/2026-12-23/manifest.json
+6d40a9a12fc7d54c2dc5a7b55a87aa93d1e298fc70b09204d8994ccef822f312  /app/data/simulated/daily/2026-12-23/checksums.sha256
+=== compare manifest/checksum content before vs after ===
+IDENTICAL: manifest.json and checksums.sha256 hashes match before and after recreation
+=== image-exclusion check ===
+data tree files in image:
+file count under /app/data/daily (0 required):
+0
+file count under /app/data/simulated/daily (0 required):
+0
+sample archive files (allowed):
+/app/data/sample/daily/2026-12-23/checksums.sha256
+/app/data/sample/daily/2026-12-23/configuration.json
+/app/data/sample/daily/2026-12-23/factor_observations.jsonl
+/app/data/sample/daily/2026-12-23/forward_outcomes.jsonl
+/app/data/sample/daily/2026-12-23/gsi_snapshots.jsonl
+/app/data/sample/daily/2026-12-23/manifest.json
+/app/data/sample/daily/2026-12-23/raw_market_data.jsonl
+/app/data/sample/daily/2026-12-23/source_health.jsonl
+=== done ===
+--- cleanup ---

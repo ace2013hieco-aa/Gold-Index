@@ -13,11 +13,135 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    N_GRID, OUT, REASON, SESSION_KEYS, SESSION_LABELS, SESSION_NAMES, TABLES,
-    load_grid, ny_iso, ny_clock, quantile, utc_iso, wilson_ci, write_csv,
+    DEFAULT_BLOCK_GAP_SECONDS, N_GRID, OUT, REASON, SESSION_KEYS, SESSION_LABELS,
+    SESSION_NAMES, TABLES, GRID_START, block_bootstrap_hit_interval, load_grid,
+    ny_iso, ny_clock, quantile, resolve_forward_slot, timestamp_segment_lengths,
+    utc_iso, write_csv,
 )
 
 HORIZONS = [15, 30, 60]
+BOOTSTRAP_BLOCK_LENGTHS = (15, 60, 240)  # observation-index blocks (30s slots)
+BOOTSTRAP_REPS = 500
+BOOTSTRAP_SEED = 20261225
+BOOTSTRAP_MAX_GAP_SECONDS = DEFAULT_BLOCK_GAP_SECONDS
+
+
+def bootstrap_sensitivity_rows(
+    mode: str,
+    horizon_min: int,
+    sample: str,
+    hits: list[int],
+    timestamps: list[float],
+    *,
+    excluded_not_evaluated: int,
+    excluded_unresolved: int,
+    excluded_neutral: int,
+    excluded_not_in_sample: int = 0,
+    sample_rule: str = "",
+    block_lengths: tuple[int, ...] | list[int] | None = None,
+    reps: int = BOOTSTRAP_REPS,
+    seed: int = BOOTSTRAP_SEED,
+    max_gap_seconds: float = BOOTSTRAP_MAX_GAP_SECONDS,
+) -> list[dict]:
+    """Run block-length sensitivity for one evidence sample.
+
+    The input arrays contain only included directional resolved observations in
+    chronological order; neutral, unresolved, non-evaluated and (for the greedy
+    non-overlap sample) overlap-skipped cycles are excluded explicitly and their
+    counts are carried in every output row.
+    """
+    base = {
+        "mode": mode,
+        "horizon_min": horizon_min,
+        "sample": sample,
+        "sample_rule": sample_rule,
+        "excluded_not_evaluated": excluded_not_evaluated,
+        "excluded_unresolved": excluded_unresolved,
+        "excluded_neutral": excluded_neutral,
+        "excluded_not_in_sample": excluded_not_in_sample,
+        "included_directional": len(hits),
+        "repetitions": reps,
+        "seed": seed,
+        "max_gap_seconds": float(max_gap_seconds),
+        "interval_interpretation": (
+            "Exploratory uncertainty interval under the chosen block-dependence model; "
+            "not proof of predictive skill or statistical significance."
+        ),
+    }
+    if not hits:
+        return [{
+            **base,
+            "sample_n": 0,
+            "total_trials": 0,
+            "block_length_observations": None,
+            "block_length_seconds_at_30s_grid": None,
+            "resampling_unit": None,
+            "observed_hit_rate_pct": None,
+            "exploratory_interval_low_pct": None,
+            "exploratory_interval_high_pct": None,
+            "valid_resamples": 0,
+            "resampled_total_trials": 0,
+            "segment_count": 0,
+            "max_segment_observations": 0,
+            "status": "unavailable_no_included_directional_resolved_observations",
+        }]
+    n = len(hits)
+    if timestamps is None:
+        # No timestamp information supplied: the whole sequence is one segment.
+        seg_lengths = [n]
+    else:
+        # Validate lengths/timestamps up front; explicit block_lengths are
+        # checked later by block_bootstrap_hit_interval (invalid ones raise).
+        try:
+            seg_lengths = timestamp_segment_lengths(
+                timestamps, max_gap_seconds, expected_n=n
+            )
+        except ValueError:
+            # Preserve the helper's validation error when block_lengths are
+            # explicit; otherwise the same ValueError is surfaced below.
+            raise
+    max_segment = max(seg_lengths) if seg_lengths else 0
+    if block_lengths is None:
+        # Choose block lengths that fit at least one contiguous segment. Long
+        # missing-data gaps split the sample; never propose a block that would
+        # have to bridge a gap.
+        lengths = [x for x in BOOTSTRAP_BLOCK_LENGTHS if x <= max_segment]
+        if len(lengths) < 2 and max_segment >= 2:
+            alt = min(max_segment, max(2, n // 2))
+            if alt in lengths:
+                alt = 1 if alt != 1 else 2
+            if alt <= max_segment:
+                lengths.append(alt)
+        if not lengths:
+            lengths = [1]
+        lengths = sorted(set(int(x) for x in lengths if int(x) <= max_segment or x == 1))
+    else:
+        lengths = sorted({int(x) for x in block_lengths})
+        if not lengths:
+            raise ValueError("block_lengths must not be empty")
+    rows: list[dict] = []
+    for block_length in lengths:
+        out = block_bootstrap_hit_interval(
+            hits, [1] * len(hits), block_length, reps=reps, seed=seed,
+            timestamps=timestamps, max_gap_seconds=max_gap_seconds,
+        )
+        rows.append({
+            **base,
+            "sample_n": out["n"],
+            "total_trials": out["total_trials"],
+            "block_length_observations": out["block_length"],
+            "block_length_seconds_at_30s_grid": out["block_length"] * 30,
+            "resampling_unit": out["resampling_unit"],
+            "observed_hit_rate_pct": round(out["observed_rate"] * 100, 3),
+            "exploratory_interval_low_pct": round(out["exploratory_interval_low"] * 100, 3),
+            "exploratory_interval_high_pct": round(out["exploratory_interval_high"] * 100, 3),
+            "valid_resamples": out["valid_resamples"],
+            "resampled_total_trials": out["resampled_total_trials"],
+            "segment_count": out["segment_count"],
+            "max_segment_observations": out["max_segment_observations"],
+            "status": "ok",
+        })
+    return rows
 
 
 def dist_block(values: list[float]) -> dict:
@@ -81,19 +205,24 @@ def main() -> None:
     c = payload["c"]
     idx = payload["idx"]
     ts_arr = payload["ts"]
+    if "obs" not in payload:
+        raise SystemExit("replay pickle lacks effective observation timestamps; recompute from source data")
+    obs_arr = payload["obs"]
+    if len(ts_arr) != c or len(obs_arr) != c:
+        raise SystemExit("replay timestamp arrays do not match cycle count")
     sess = payload["sess"]
     day_arr = payload["day"]
     modes = payload["modes"]
 
-    def resolve(i0: int, steps: int):
-        target = i0 + steps
-        if target >= N_GRID:
+    def resolve(i0: int, horizon_min: int, obs_i0: float):
+        j, _target, _obs_j = resolve_forward_slot(
+            i0, horizon_min, obs_i0, filled, N_GRID, GRID_START
+        )
+        if j is None:
             return None
-        for k in range(4):
-            j = target + k
-            if j < N_GRID and filled[j]:
-                return j, close[j] / close[i0] - 1.0
-        return None
+        if not (math.isfinite(close[i0]) and math.isfinite(close[j]) and close[i0] > 0):
+            return None
+        return j, close[j] / close[i0] - 1.0
 
     mode_rows = []
     dist_rows = []
@@ -105,7 +234,22 @@ def main() -> None:
     trans_rows = []
     reopen_rows = []
     interval_rows = []
-    summary = {"modes": {}, "horizons_min": HORIZONS}
+    bootstrap_rows: list[dict] = []
+    summary = {
+        "modes": {},
+        "horizons_min": HORIZONS,
+        "bootstrap": {
+            "method": "block_bootstrap_hit_interval",
+            "block_lengths_observations": list(BOOTSTRAP_BLOCK_LENGTHS),
+            "repetitions": BOOTSTRAP_REPS,
+            "seed": BOOTSTRAP_SEED,
+            "max_gap_seconds_without_bridging": BOOTSTRAP_MAX_GAP_SECONDS,
+            "interpretation": (
+                "Exploratory uncertainty under a chosen block-dependence model; "
+                "not proof of predictive skill or statistical significance."
+            ),
+        },
+    }
 
     for mode in ("same_session", "continuous"):
         md = modes[mode]
@@ -115,12 +259,18 @@ def main() -> None:
         reason = md["reason"]
         n_ev = sum(ev)
         n_sup = c - n_ev
-        eval_ts = [ts_arr[ci] for ci in range(c) if ev[ci]]
+        eval_ci = [ci for ci in range(c) if ev[ci]]
         mode_rows.append({
             "mode": mode, "cycles": c, "evaluated": n_ev, "suppressed": n_sup,
             "evaluated_pct": round(n_ev / c * 100, 3),
-            "first_cycle_utc": utc_iso(ts_arr[0]), "last_cycle_utc": utc_iso(ts_arr[-1]),
-            "first_evaluated_utc": utc_iso(eval_ts[0]), "last_evaluated_utc": utc_iso(eval_ts[-1]),
+            "first_cycle_bucket_start_utc": utc_iso(ts_arr[0]),
+            "last_cycle_bucket_start_utc": utc_iso(ts_arr[-1]),
+            "first_cycle_effective_obs_utc": utc_iso(obs_arr[0]),
+            "last_cycle_effective_obs_utc": utc_iso(obs_arr[-1]),
+            "first_evaluated_bucket_start_utc": utc_iso(ts_arr[eval_ci[0]]) if eval_ci else "",
+            "last_evaluated_bucket_start_utc": utc_iso(ts_arr[eval_ci[-1]]) if eval_ci else "",
+            "first_evaluated_effective_obs_utc": utc_iso(obs_arr[eval_ci[0]]) if eval_ci else "",
+            "last_evaluated_effective_obs_utc": utc_iso(obs_arr[eval_ci[-1]]) if eval_ci else "",
         })
         # score distributions
         for kind, arr in (("smoothed", sm), ("raw", raw)):
@@ -153,29 +303,35 @@ def main() -> None:
             if not cis:
                 continue
             ev_cis = [ci for ci in cis if ev[ci]]
-            first_cycle = ts_arr[cis[0]]
-            first_eval_ts = ts_arr[ev_cis[0]] if ev_cis else None
+            first_cycle_ci = cis[0]
+            first_eval_ci = ev_cis[0] if ev_cis else None
             cov_rows.append({
                 "mode": mode, "session": name, "session_label": SESSION_LABELS[name],
                 "cycles": len(cis), "evaluated": len(ev_cis),
                 "evaluated_pct": round(len(ev_cis) / len(cis) * 100, 3),
-                "first_cycle_utc": utc_iso(first_cycle),
-                "first_cycle_ny": ny_iso(first_cycle),
-                "first_evaluated_utc": utc_iso(first_eval_ts) if first_eval_ts else "",
-                "first_evaluated_ny": ny_iso(first_eval_ts) if first_eval_ts else "",
-                "first_score_delay_min": round((first_eval_ts - first_cycle) / 60.0, 2) if first_eval_ts else None,
+                "first_cycle_bucket_start_utc": utc_iso(ts_arr[first_cycle_ci]),
+                "first_cycle_effective_obs_utc": utc_iso(obs_arr[first_cycle_ci]),
+                "first_cycle_ny": ny_iso(obs_arr[first_cycle_ci]),
+                "first_evaluated_bucket_start_utc": utc_iso(ts_arr[first_eval_ci]) if first_eval_ci is not None else "",
+                "first_evaluated_effective_obs_utc": utc_iso(obs_arr[first_eval_ci]) if first_eval_ci is not None else "",
+                "first_evaluated_ny": ny_iso(obs_arr[first_eval_ci]) if first_eval_ci is not None else "",
+                "first_score_delay_min": round((obs_arr[first_eval_ci] - obs_arr[first_cycle_ci]) / 60.0, 2) if first_eval_ci is not None else None,
             })
 
         # evidence by horizon
         for h in HORIZONS:
-            steps = h * 2
             n_res = n_unres = n_neutral = 0
             bull_n = bear_n = bull_hits = bear_hits = tot_hits = up_n = zero_n = down_n = 0
             bull_sum = bear_sum = sum_ret = 0.0
             sx = sy = sxx = syy = sxy = 0.0
             no_total = no_dir = no_hits = no_bull = no_bear = no_up = no_zero = no_down = 0
+            no_neutral = 0
             no_sumret = no_bullsum = no_bearsum = 0.0
             next_allowed = -1
+            all_boot_hits: list[int] = []
+            all_boot_ts: list[float] = []
+            no_boot_hits: list[int] = []
+            no_boot_ts: list[float] = []
             day_stats: dict[int, list[int]] = {}
             buckets = {b: [0, 0, 0, 0, 0.0] for b in BUCKET_ORDER}  # n, dir, hits, neutral, sumret
             sess_stats = {name: [0, 0, 0, 0.0] for name in SESSION_KEYS}  # n, dir, hits, sumret
@@ -183,7 +339,7 @@ def main() -> None:
                 if not ev[ci]:
                     continue
                 i0 = idx[ci]
-                res = resolve(i0, steps)
+                res = resolve(i0, h, obs_arr[ci])
                 if res is None:
                     n_unres += 1
                     continue
@@ -210,6 +366,8 @@ def main() -> None:
                     bk[1] += 1; bk[2] += hres
                     ss[1] += 1; ss[2] += hres
                     tot_hits += hres
+                    all_boot_hits.append(hres)
+                    all_boot_ts.append(float(obs_arr[ci]))
                     if s > 50:
                         bull_n += 1; bull_hits += hres; bull_sum += ret
                     else:
@@ -228,16 +386,31 @@ def main() -> None:
                         no_down += 1
                     if hres is not None:
                         no_dir += 1; no_hits += hres
+                        no_boot_hits.append(hres)
+                        no_boot_ts.append(float(obs_arr[ci]))
                         if s > 50:
                             no_bull += 1; no_bullsum += ret
                         else:
                             no_bear += 1; no_bearsum += ret
+                    else:
+                        no_neutral += 1
                     next_allowed = j
             dirn = bull_n + bear_n
             hr = tot_hits / dirn if dirn else None
-            lo, hi = wilson_ci(tot_hits, dirn) if dirn else (None, None)
             no_hr = no_hits / no_dir if no_dir else None
-            nlo, nhi = wilson_ci(no_hits, no_dir) if no_dir else (None, None)
+            bootstrap_rows.extend(bootstrap_sensitivity_rows(
+                mode, h, "all_directional", all_boot_hits, all_boot_ts,
+                excluded_not_evaluated=n_sup, excluded_unresolved=n_unres,
+                excluded_neutral=n_neutral,
+                sample_rule="all evaluated directional resolved observations in chronological order",
+            ))
+            bootstrap_rows.extend(bootstrap_sensitivity_rows(
+                mode, h, "nonoverlap_directional", no_boot_hits, no_boot_ts,
+                excluded_not_evaluated=n_sup, excluded_unresolved=n_unres,
+                excluded_neutral=no_neutral,
+                excluded_not_in_sample=n_ev - no_total,
+                sample_rule="greedy non-overlapping sample: take a scored cycle, then skip to the first scored cycle at/after its resolved outcome slot",
+            ))
             day_rates = [ds[1] / ds[0] * 100 for ds in day_stats.values() if ds[0] >= (10 if h == 15 else 5 if h == 30 else 3)]
             up_share = up_n / n_res if n_res else None
             down_share = down_n / n_res if n_res else None
@@ -252,9 +425,11 @@ def main() -> None:
                 "mode": mode, "horizon_min": h,
                 "scored_cycles": n_ev, "resolved": n_res, "unresolved": n_unres,
                 "neutral": n_neutral, "directional": dirn, "hits": tot_hits,
+                "excluded_not_evaluated": n_sup,
+                "excluded_unresolved": n_unres,
+                "excluded_neutral": n_neutral,
                 "hit_rate_pct": round(hr * 100, 3) if hr is not None else None,
-                "hit_ci95_low_pct": round(lo * 100, 3) if lo is not None else None,
-                "hit_ci95_high_pct": round(hi * 100, 3) if hi is not None else None,
+                "bootstrap_sensitivity_file": "gsi_hit_bootstrap_sensitivity.csv",
                 "forward_up_share_pct": round(up_share * 100, 3) if up_share is not None else None,
                 "forward_zero_n": zero_n,
                 "noskill_expected_hit_rate_pct": round(noskill_rate * 100, 3) if noskill_rate is not None else None,
@@ -270,8 +445,7 @@ def main() -> None:
                 "corr_smoothed_vs_forward": round(corr_from_sums(n_res, sx, sy, sxx, syy, sxy), 5) if n_res >= 3 else None,
                 "nonoverlap_n": no_total, "nonoverlap_directional": no_dir, "nonoverlap_hits": no_hits,
                 "nonoverlap_hit_rate_pct": round(no_hr * 100, 3) if no_hr is not None else None,
-                "nonoverlap_ci95_low_pct": round(nlo * 100, 3) if nlo is not None else None,
-                "nonoverlap_ci95_high_pct": round(nhi * 100, 3) if nhi is not None else None,
+                "nonoverlap_neutral": no_neutral,
                 "nonoverlap_mean_return_bps": round(no_sumret / no_total * 1e4, 4) if no_total else None,
                 "nonoverlap_forward_up_share_pct": round(no_up_share * 100, 3) if no_up_share is not None else None,
                 "nonoverlap_noskill_expected_hit_rate_pct": round(no_noskill_rate * 100, 3) if no_noskill_rate is not None else None,
@@ -307,20 +481,25 @@ def main() -> None:
                         "mean_return_all_bps": round(ssum / sn * 1e4, 4),
                     })
 
-        # ---- reopen delays (raw gaps > 30 min) ----
+        # ---- reopen delays (effective-time gaps > 30 min) ----
         reopen_delays = []
         reopen_detail = []
         for ci in range(1, c):
-            gap = ts_arr[ci] - ts_arr[ci - 1]
+            gap = obs_arr[ci] - obs_arr[ci - 1]
             if gap <= 30 * 60:
                 continue
             ne = next_eval[ci]
-            delay = (ts_arr[ne] - ts_arr[ci]) / 60.0 if ne >= 0 else None
+            delay = (obs_arr[ne] - obs_arr[ci]) / 60.0 if ne >= 0 else None
             rec = {
-                "mode": mode, "prev_cycle_utc": utc_iso(ts_arr[ci - 1]),
-                "reopen_utc": utc_iso(ts_arr[ci]), "reopen_ny": ny_iso(ts_arr[ci]),
+                "mode": mode,
+                "prev_cycle_bucket_start_utc": utc_iso(ts_arr[ci - 1]),
+                "prev_cycle_effective_obs_utc": utc_iso(obs_arr[ci - 1]),
+                "reopen_bucket_start_utc": utc_iso(ts_arr[ci]),
+                "reopen_effective_obs_utc": utc_iso(obs_arr[ci]),
+                "reopen_ny": ny_iso(obs_arr[ci]),
                 "gap_hours": round(gap / 3600.0, 2),
-                "first_score_utc": utc_iso(ts_arr[ne]) if ne >= 0 else "",
+                "first_score_bucket_start_utc": utc_iso(ts_arr[ne]) if ne >= 0 else "",
+                "first_score_effective_obs_utc": utc_iso(obs_arr[ne]) if ne >= 0 else "",
                 "delay_min": round(delay, 2) if delay is not None else None,
                 "reopen_session": SESSION_NAMES[sess[ci]],
             }
@@ -336,25 +515,28 @@ def main() -> None:
                 "p90_delay_min": round(quantile(sd, 0.90), 2), "max_delay_min": round(sd[-1], 2),
                 "share_ge_55min_pct": round(sum(1 for x in sd if x >= 55) / len(sd) * 100, 2),
                 "share_le_2min_pct": round(sum(1 for x in sd if x <= 2) / len(sd) * 100, 2),
-                "reopen_sessions": dict(Counter(SESSION_NAMES[sess[ci]] for ci in range(1, c) if ts_arr[ci] - ts_arr[ci - 1] > 1800)),
+                "reopen_sessions": dict(Counter(SESSION_NAMES[sess[ci]] for ci in range(1, c) if obs_arr[ci] - obs_arr[ci - 1] > 1800)),
             })
-        # ---- intraday session transitions (consecutive cycles <=5 min apart) ----
+        # ---- intraday session transitions (effective-time consecutive cycles <=5 min apart) ----
         trans: dict[tuple[str, str], list[float]] = defaultdict(list)
         transition_outliers = []
         for ci in range(1, c):
-            if ts_arr[ci] - ts_arr[ci - 1] > 300 or sess[ci] == sess[ci - 1]:
+            effective_gap = obs_arr[ci] - obs_arr[ci - 1]
+            if effective_gap > 300 or sess[ci] == sess[ci - 1]:
                 continue
             ne = next_eval[ci]
-            delay_s = (ts_arr[ne] - ts_arr[ci]) if ne >= 0 else float("nan")
+            delay_s = (obs_arr[ne] - obs_arr[ci]) if ne >= 0 else float("nan")
             trans[(SESSION_NAMES[sess[ci - 1]], SESSION_NAMES[sess[ci]])].append(delay_s)
             if delay_s > 60:
                 transition_outliers.append({
-                    "mode": mode, "transition_utc": utc_iso(ts_arr[ci]),
-                    "transition_ny": ny_iso(ts_arr[ci]),
+                    "mode": mode,
+                    "transition_bucket_start_utc": utc_iso(ts_arr[ci]),
+                    "transition_effective_obs_utc": utc_iso(obs_arr[ci]),
+                    "transition_ny": ny_iso(obs_arr[ci]),
                     "from_session": SESSION_NAMES[sess[ci - 1]], "to_session": SESSION_NAMES[sess[ci]],
                     "delay_s": round(delay_s, 1),
-                    "first_score_utc": utc_iso(ts_arr[ne]) if ne >= 0 else "",
-                    "last_cycle_before_s": round(ts_arr[ci] - ts_arr[ci - 1], 1),
+                    "first_score_effective_obs_utc": utc_iso(obs_arr[ne]) if ne >= 0 else "",
+                    "last_cycle_before_s": round(effective_gap, 1),
                 })
         write_csv(OUT / f"gsi_transition_delays_gt60s_{mode}.csv", transition_outliers)
         for (a, b), ds in sorted(trans.items()):
@@ -370,17 +552,17 @@ def main() -> None:
                 "delays_gt_60s": sum(1 for x in good if x > 60),
             })
         # ---- longest no-score intervals between consecutive evaluated cycles ----
-        # prefix count of raw gaps > 30 min up to ci
+        # prefix count of effective-time gaps > 30 min up to ci
         big_pref = [0] * c
         run = 0
         for ci in range(1, c):
-            if ts_arr[ci] - ts_arr[ci - 1] > 1800:
+            if obs_arr[ci] - obs_arr[ci - 1] > 1800:
                 run += 1
             big_pref[ci] = run
         ev_ci = [ci for ci in range(c) if ev[ci]]
         gaps = []
         for a, b in zip(ev_ci, ev_ci[1:]):
-            mins = (ts_arr[b] - ts_arr[a]) / 60.0
+            mins = (obs_arr[b] - obs_arr[a]) / 60.0
             if mins <= 5.0:
                 continue
             crossed_raw_gap = big_pref[b] - big_pref[a] > 0
@@ -390,8 +572,12 @@ def main() -> None:
         for mins, a, b, crossed in gaps[:12]:
             interval_rows.append({
                 "mode": mode, "minutes_without_score": round(mins, 2),
-                "prev_score_utc": utc_iso(ts_arr[a]), "prev_score_ny": ny_iso(ts_arr[a]),
-                "next_score_utc": utc_iso(ts_arr[b]), "next_score_ny": ny_iso(ts_arr[b]),
+                "prev_score_bucket_start_utc": utc_iso(ts_arr[a]),
+                "prev_score_effective_obs_utc": utc_iso(obs_arr[a]),
+                "prev_score_ny": ny_iso(obs_arr[a]),
+                "next_score_bucket_start_utc": utc_iso(ts_arr[b]),
+                "next_score_effective_obs_utc": utc_iso(obs_arr[b]),
+                "next_score_ny": ny_iso(obs_arr[b]),
                 "crosses_market_closure": "yes" if crossed else "no",
                 "prev_session": SESSION_NAMES[sess[a]], "next_session": SESSION_NAMES[sess[b]],
             })
@@ -418,15 +604,21 @@ def main() -> None:
     write_csv(TABLES / "gsi_session_transitions.csv", trans_rows)
     write_csv(TABLES / "gsi_reopen_delays_summary.csv", reopen_rows)
     write_csv(TABLES / "gsi_longest_noscore_intervals.csv", interval_rows)
+    write_csv(TABLES / "gsi_hit_bootstrap_sensitivity.csv", bootstrap_rows)
     (OUT / "summary_gsi.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     print(json.dumps(summary, indent=2))
-    print("\nEVIDENCE")
+    print("\nEVIDENCE (hit_ci95 columns removed; see gsi_hit_bootstrap_sensitivity.csv for exploratory block-bootstrap intervals)")
     for r in ev_rows:
         print(r["mode"], r["horizon_min"], "res", r["resolved"], "dir", r["directional"],
-              "hit%", r["hit_rate_pct"], "CI", r["hit_ci95_low_pct"], r["hit_ci95_high_pct"],
+              "hit%", r["hit_rate_pct"],
               "no%", r["nonoverlap_hit_rate_pct"], "noN", r["nonoverlap_directional"],
               "corr", r["corr_smoothed_vs_forward"], "dayHit%", r["day_hit_mean_pct"])
+    print("\nBOOTSTRAP SENSITIVITY (exploratory under chosen block model, not significance)")
+    for r in bootstrap_rows:
+        print(r["mode"], r["horizon_min"], r["sample"], "n", r["sample_n"],
+              "block", r["block_length_observations"], "->",
+              r["exploratory_interval_low_pct"], r["exploratory_interval_high_pct"], r["status"])
     print("\nREOPEN")
     for r in reopen_rows:
         print(r)

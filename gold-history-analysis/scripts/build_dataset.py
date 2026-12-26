@@ -22,7 +22,27 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 
 def parse_ts(s: str) -> float:
-    return datetime.fromisoformat(s.strip()).astimezone(timezone.utc).timestamp()
+    """Parse an explicit-offset ISO-8601 timestamp and convert it to UTC epoch.
+
+    Naive timestamps (no timezone offset) are rejected rather than silently
+    interpreted as local time or UTC. The original string is not rewritten;
+    callers retain the source value for provenance.
+    """
+    if not isinstance(s, str):
+        raise ValueError(f"timestamp must be an ISO-8601 string, got {type(s).__name__}")
+    text = s.strip()
+    if not text:
+        raise ValueError("invalid timestamp: empty string")
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"invalid ISO-8601 timestamp {s!r}: {exc}") from exc
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(
+            f"naive timestamp without explicit timezone offset rejected: {s!r}; "
+            "record and apply an explicit timezone interpretation instead of assuming local time or UTC"
+        )
+    return dt.astimezone(timezone.utc).timestamp()
 
 
 def last_line_timestamp(path: Path) -> tuple[str, float]:

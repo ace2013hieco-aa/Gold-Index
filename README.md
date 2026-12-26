@@ -1,6 +1,6 @@
 # GSI Step 0A — Browser-Based Intraday Gold Sentiment Feasibility Prototype
 
-**Status:** Step 0A feasibility prototype (`v0.1.0`) · **provisional research, not GSI v1.0, not a probability, not investment advice, no trading**
+**Status:** Step 0A feasibility prototype (`v0.1.0`) · **pending owner review; Step 0A not approved** · **provisional research, not GSI v1.0, not a probability, not investment advice, no trading**
 **Modes:** `LIVE` (real free observations from Gold-API.com) and an isolated, persistently labelled `SIMULATED` synthetic demo
 **Runtime:** Python 3.12 standard library only + SQLite + vanilla HTML/CSS/JS (no pip install, no CDN, no external JS/CSS/fonts)
 
@@ -24,7 +24,7 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, **Historical research archive**, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Permanent daily archive:** automatic UTC day folders `data/daily/YYYY-MM-DD/` (live) and `data/simulated/daily/YYYY-MM-DD/` (simulated), each with raw data, factor observations, GSI snapshots, forward outcomes, source health, frozen configuration, manifest and SHA-256 checksums; lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; audited revisions; deterministic regeneration from SQLite.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`; per-day archive exports (CSV/JSON/ZIP).
-- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 170 stdlib tests, headless-Chrome smoke/archive/screenshot tools.
+- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, source register, dated reports, roadmap, screenshots, 199 pytest tests (plus 88 subtests; 174 unittest cases), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -217,7 +217,9 @@ Configs carry weights, direction, subfeature windows/weights/scale floors/sanity
 ## Tests, browser QA and screenshots
 
 ```sh
-# 170 standard-library unit/integration tests (temp stores only; no network required)
+# 199 pytest tests + 88 subtests (temp stores only; no network required)
+python -m pytest tests/ -q --tb=short
+# Equivalent stdlib runner: 174 unittest test cases
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Headless-Chrome visual/console smoke + screenshots against a running server
@@ -293,8 +295,12 @@ The `.dockerignore` keeps the generated local trees `data/daily/` and `data/simu
 
 Simulated mode in Docker (explicit): `docker run --rm -p 127.0.0.1:8770:8765 gsi-step0a:0.1.0 python run.py run --simulated --host 0.0.0.0 --port 8765` (add `--regenerate-simulated` to rebuild the synthetic store; exports inside the container go to `/app/exports/simulated`). Simulated daily archives are written under `/app/data/simulated/daily/` and are preserved by the same `/app/data` volume.
 
-Docker is optional; the project runs directly with Python 3.12 alone. Docker verification (2026-12-25, Docker 29.10.2 on Windows): image builds without error. The simulated command starts, generates the isolated store, reports mode `SIMULATED`, and passes `tools/ui_chart_check.py` (12/12 checks). The default live command starts as user `10001:10001`, serves `/api/health` (mode `LIVE`) and `/api/dashboard`, starts the collector thread and creates `/app/runtime/live.sqlite3` on the mounted volume; the volume kept the database across container restarts. Live network polling inside the container was **not confirmed**: `api.gold-api.com` TLS handshakes timed out from this network during the test (the host Python request timed out at the same time). The Dockerfile was not changed.
-- **Docker verification (2026-12-25, Docker 29.10.2 on Windows):** image builds without error. The simulated command starts, generates the isolated store, reports mode `SIMULATED`, and passes `tools/ui_chart_check.py` (12/12 checks). The default live command starts as user `10001:10001`, serves `/api/health` (mode `LIVE`) and `/api/dashboard`, starts the collector thread and creates `/app/runtime/live.sqlite3` on the mounted volume; the volume kept the database across container restarts. Live network polling inside the container was **not confirmed**: `api.gold-api.com` TLS handshakes timed out from this network during the test (the host Python request timed out at the same time). The Dockerfile was not changed.
+Docker is optional; the project runs directly with Python 3.12 alone. Docker 29.10.2 is available in this environment and the committed verification scripts were run on 2026-12-26 (outputs under `tools/`):
+
+- `tools/docker_persistence_sim.sh`, `tools/docker_persistence_sim.ps1` and `tools/docker_persistence_sim.cmd`: build the image, generate the isolated SIMULATED store and final archive onto fresh named volumes, verify the exact `/app/data/simulated/daily/2026-12-23` archive inside containers with `tools/verify_archive.py`, recreate the container on the same volumes, then prove `manifest.json` and `checksums.sha256` SHA-256 hashes are identical before/after. Outputs: `tools/docker_persistence_output.txt`, `tools/docker_persistence_output_ps1.txt`, `tools/docker_persistence_output_cmd.txt`.
+- `tools/docker_image_exclusion_check.sh`: asserts zero files under `/app/data/daily` and `/app/data/simulated/daily` in the image and presence of the committed sample archive. Output: `tools/docker_image_exclusion_output.txt`.
+- `tools/docker_persistence.sh`: controlled LIVE-mode attempt with the approved free Gold-API.com collector on fresh named volumes. On 2026-12-26 the host HTTPS request succeeded, but container TLS handshakes to `api.gold-api.com` timed out (`endpoints_ok: 0/8`). The LIVE-mode archive path and recreation mechanics ran and matched hashes, but **capture and persistence of valid real live observations inside Docker remains unverified**; no data was fabricated. Output: `tools/docker_live_persistence_output.txt`.
+- Earlier 2026-12-25 checks showed the simulated command starting, reporting `SIMULATED`, and passing `tools/ui_chart_check.py` (12/12); the default live command started, served `/api/health` (`LIVE`) and persisted `/app/runtime/live.sqlite3` across restarts. The Dockerfile was not changed.
 
 ---
 
@@ -303,8 +309,8 @@ Docker is optional; the project runs directly with Python 3.12 alone. Docker ver
 - The project is self-contained: copy the folder and run `start.bat` / `./start.sh` on a machine with Python 3.12+. A portable zip of the source tree is produced at `dist/gsi-step0a-portable.zip` when available.
 - `runtime/` (databases, WAL/SHM, logs, PIDs, raw import files) is local state and is excluded from git/zip sharing; exports, screenshots, reports, docs and the verified sample archive (`data/sample/daily/2026-12-23/`) are included.
 - Generated daily archives (`data/daily/`, `data/simulated/daily/`) are local research evidence. Copy those folders explicitly (same relative paths) to see your full history on another machine; see [`specifications/daily-research-archive.md`](specifications/daily-research-archive.md) §11 for verify/restore steps.
-- **No git remote was supplied by the user.** A local git repository may be initialized with a local commit if git is available; no remote is configured and **nothing has been pushed** to GitHub or any other host. To publish later, an authorized remote URL and credentials must be supplied explicitly, then `git remote add origin <url> && git push -u origin <branch>` can be run by the operator. See the dated report for the exact repository status and commit hash.
-- No GitHub remote, credentials or push authorization were invented, and no claim of remote publication is made.
+- **GitHub remote:** `origin` is `https://github.com/ace2013hieco-aa/Gold-Index.git` on branch `main`. Prior commits through `caa2334` were pushed; the 2026-12-26 audit-correction commit is recorded in the delivery summary and `git log -1`. Step 0A remains pending owner review and unapproved. No credentials or broker access are stored in the repository.
+- Historical research outputs under `gold-history-analysis/out/` were produced before the MAJOR 7 timestamp-alignment fix and are retained only as **legacy/unvalidated** artefacts. The original CSV is absent, so they were not recomputed or overwritten with fabricated results; see `data-sources/historical-input-manifest.json` and `gold-history-analysis/README.md`.
 
 ---
 
@@ -333,7 +339,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     170 stdlib unit/integration tests
+├─ tests/                     199 pytest tests (plus 88 subtests; 174 unittest cases)
 ├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md
 ├─ data-sources/              source-register.md
@@ -373,4 +379,6 @@ HTTP API: `GET /api/health`, `/api/dashboard`, `/api/history`, `/api/snapshot`, 
 - [`data-sources/source-register.md`](data-sources/source-register.md) — included, context-only, excluded and rejected sources; access-control notes; polling policy.
 - [`reports/2026-12-24-gsi-step0a-feasibility-report.md`](reports/2026-12-24-gsi-step0a-feasibility-report.md) — dated report with final live/simulated counts, evidence highlights, verification and repository status.
 - [`reports/2026-12-25-daily-research-archive.md`](reports/2026-12-25-daily-research-archive.md) — dated report on the permanent daily research archive implementation and verification.
-- [`ROADMAP.md`](ROADMAP.md) — Step 0A completion status, gates, and work that explicitly requires further approval.
+- [`reports/2026-12-25-step0a-adversarial-audit-continuation.md`](reports/2026-12-25-step0a-adversarial-audit-continuation.md) — 2026-12-25 audit corrections (with 2026-12-26 addendum).
+- [`reports/2026-12-26-step0a-audit-corrections.md`](reports/2026-12-26-step0a-audit-corrections.md) — current dated report for MAJOR 6–9 and CRITICAL 3B corrections, verification results, benchmark/Docker evidence and limits.
+- [`ROADMAP.md`](ROADMAP.md) — Step 0A status pending owner review, gates, and work that explicitly requires further approval.

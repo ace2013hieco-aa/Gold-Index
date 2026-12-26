@@ -7,6 +7,7 @@ import math
 from array import array
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
@@ -17,6 +18,62 @@ GRID_START = int(META["grid_start_epoch"])
 N_GRID = int(META["grid_slots"])
 UTC = timezone.utc
 EPOCH_DATE = date(1970, 1, 1)
+
+# A 30-second grid slot labelled by its bucket start covers [start, start+30s)
+# and its close is only complete/usable at the end of the slot. Keep the
+# bucket-start label for tracing/reporting and expose the effective
+# availability timestamp separately.
+SLOT_SECONDS = 30
+EFFECTIVE_OBS_OFFSET_SECONDS = 30
+FORWARD_RESOLUTION_TOLERANCE_SECONDS = 90.0
+DEFAULT_BLOCK_GAP_SECONDS = 15.0 * 60.0
+BOOTSTRAP_INTERPRETATION = (
+    "Exploratory uncertainty interval under the chosen block-dependence model; "
+    "not evidence of predictive skill, statistical significance, or validated coverage."
+)
+
+
+def bucket_start_epoch(index: int, grid_start: float | None = None) -> float:
+    """Original grid label (bucket start) for a slot index."""
+    base = GRID_START if grid_start is None else grid_start
+    return base + index * SLOT_SECONDS
+
+
+def effective_observation_epoch(index: int, grid_start: float | None = None) -> float:
+    """Time at which a slot's close is complete/available (bucket start + 30s)."""
+    return bucket_start_epoch(index, grid_start) + EFFECTIVE_OBS_OFFSET_SECONDS
+
+
+def resolve_forward_slot(
+    i0: int,
+    horizon_min: float,
+    obs_i0: float,
+    filled: bytearray,
+    n_grid: int,
+    grid_start: float | None = None,
+    tolerance_seconds: float = FORWARD_RESOLUTION_TOLERANCE_SECONDS,
+) -> tuple[int | None, float, float | None]:
+    """Find the first filled future slot available at/after the target time.
+
+    Returns (slot_index_or_None, target_effective_time, chosen_slot_effective_time).
+    The signal itself is assumed available at ``obs_i0``; the forward target is
+    ``obs_i0 + horizon_min * 60``. Only slots whose effective observation time
+    is in [target, target + tolerance_seconds] are eligible, so an observation
+    is never used before its legitimate availability.
+    """
+    base = GRID_START if grid_start is None else grid_start
+    target = float(obs_i0) + float(horizon_min) * 60.0
+    # grid effective obs(j) = base + j*30 + 30 >= target
+    first_j = int(math.ceil((target - base - SLOT_SECONDS) / float(SLOT_SECONDS)))
+    j = max(int(i0) + 1, first_j)
+    while j < n_grid:
+        obs_j = base + j * SLOT_SECONDS + SLOT_SECONDS
+        if obs_j > target + tolerance_seconds:
+            break
+        if filled[j]:
+            return j, target, float(obs_j)
+        j += 1
+    return None, target, None
 
 SESSION_NAMES = ["closed", "asia", "london", "overlap", "new_york", "off_hours"]
 SESSION_LABELS = {
@@ -256,12 +313,77 @@ def wilson_ci(hits: int, n: int, z: float = 1.959963984540054) -> tuple[float, f
 
 def wilson_ci_overlapping_invalid_note() -> str:
     return (
-        "Wilson intervals in gsi_evidence.py are kept as descriptive bands only. "
-        "They are NOT inferential confidence intervals for overlapping directional "
-        "hits because adjacent snapshots are serially dependent. For a defended "
-        "resampling approach, see block_bootstrap_hit_interval in this module and "
-        "the MAJOR 8 report."
+        "Wilson intervals are legacy descriptive bands only, NOT inferential "
+        "confidence intervals for overlapping directional hits because adjacent "
+        "snapshots are serially dependent. Current evidence generation uses "
+        "block_bootstrap_hit_interval with explicit block lengths and reports the "
+        "result as exploratory uncertainty under a chosen dependence model."
     )
+
+
+def _validate_timestamps(
+    timestamps: list[float] | tuple[float, ...], n: int
+) -> list[float]:
+    if not isinstance(timestamps, (list, tuple)):
+        raise ValueError("timestamps must be a sequence of epoch seconds")
+    if len(timestamps) != n:
+        raise ValueError(f"timestamps length mismatch: {len(timestamps)} != {n}")
+    ts_v: list[float] = []
+    for i, value in enumerate(timestamps):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"timestamps[{i}] must be a finite number, got {value!r}")
+        fv = float(value)
+        if not math.isfinite(fv):
+            raise ValueError(f"timestamps[{i}] must be finite, got {value!r}")
+        if i > 0 and fv <= ts_v[-1]:
+            raise ValueError("timestamps must be strictly increasing (chronological order)")
+        ts_v.append(fv)
+    return ts_v
+
+
+def _timestamp_segment_ranges(ts_v: list[float], max_gap_seconds: float) -> list[tuple[int, int]]:
+    segments: list[tuple[int, int]] = []
+    if not ts_v:
+        return segments
+    seg_start = 0
+    for i in range(1, len(ts_v)):
+        if ts_v[i] - ts_v[i - 1] > float(max_gap_seconds):
+            segments.append((seg_start, i - 1))
+            seg_start = i
+    segments.append((seg_start, len(ts_v) - 1))
+    return segments
+
+
+def timestamp_segment_lengths(
+    timestamps: list[float] | tuple[float, ...],
+    max_gap_seconds: float = DEFAULT_BLOCK_GAP_SECONDS,
+    *,
+    expected_n: int | None = None,
+) -> list[int]:
+    """Return contiguous segment lengths split at gaps > max_gap_seconds."""
+    if not isinstance(max_gap_seconds, (int, float)) or isinstance(max_gap_seconds, bool):
+        raise ValueError(f"max_gap_seconds must be a positive finite number, got {max_gap_seconds!r}")
+    if not math.isfinite(float(max_gap_seconds)) or float(max_gap_seconds) <= 0:
+        raise ValueError(f"max_gap_seconds must be a positive finite number, got {max_gap_seconds!r}")
+    if not isinstance(timestamps, (list, tuple)):
+        raise ValueError("timestamps must be a sequence of epoch seconds")
+    n = len(timestamps) if expected_n is None else expected_n
+    ts_v = _validate_timestamps(timestamps, n)
+    return [b - a + 1 for a, b in _timestamp_segment_ranges(ts_v, max_gap_seconds)]
+
+
+def _validate_binary_indicator(name: str, values: list[int] | tuple[int, ...]) -> list[int]:
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{name} must be a list/tuple of 0/1 indicators")
+    out: list[int] = []
+    for i, value in enumerate(values):
+        if isinstance(value, bool):
+            out.append(int(value))
+            continue
+        if not isinstance(value, int) or value not in (0, 1):
+            raise ValueError(f"{name}[{i}] must be a 0/1 indicator, got {value!r}")
+        out.append(value)
+    return out
 
 
 def block_bootstrap_hit_interval(
@@ -270,87 +392,139 @@ def block_bootstrap_hit_interval(
     block_length: int,
     reps: int = 2000,
     seed: int = 20261225,
+    *,
+    timestamps: list[float] | None = None,
+    max_gap_seconds: float = DEFAULT_BLOCK_GAP_SECONDS,
 ) -> dict[str, Any]:
-    """Block-bootstrap CI for a hit RATE under serial dependence.
+    """Block-bootstrap exploratory interval for a hit RATE under dependence.
 
-    Resampling unit: blocks of consecutive observations of length ``block_length``
-    (in observation index units, not seconds). We sample blocks with replacement
-    until we reach at least ``len(hits)`` observations, then truncate to that
-    length. This preserves within-block dependence and breaks dependence across
-    block boundaries.
+    Resampling unit: contiguous chronological blocks of ``block_length``
+    observations, sampled with replacement until at least ``n`` observations
+    are collected (then truncated to ``n``). When ``timestamps`` are supplied,
+    blocks are never allowed to cross a gap longer than ``max_gap_seconds``:
+    the sequence is split into contiguous segments first and only starts fully
+    inside one segment are eligible.
 
-    ``hits`` and ``trials`` are aligned 0/1-hit and 0/1-trial indicators per
-    observation index. The returned rate is hits/total_trials over the resampled
-    series.
+    ``hits`` and ``trials`` are aligned 0/1 indicators per ordered observation.
+    A neutral/unresolved/excluded observation should either be omitted (with
+    counts reported by the caller) or represented with trials=0 and hits=0.
+    Invalid lengths, non-binary indicators, non-chronological timestamps and
+    invalid bootstrap parameters raise ValueError.
 
-    Limitations: block length is a tuning parameter; the procedure does not
-    guarantee coverage under unknown dependence; treat the interval as an
-    exploratory sensitivity check, not a significance certificate.
+    The returned interval is exploratory uncertainty under the chosen block
+    dependence model only. It does not establish predictive skill,
+    statistical significance, or coverage, and block length is a sensitivity
+    parameter that should be reported explicitly.
     """
     import random
-    n = len(hits)
-    if n == 0 or reps <= 0:
-        return {
-            "block_length": block_length,
-            "reps": reps,
-            "seed": seed,
-            "mean_rate": float("nan"),
-            "ci_low": float("nan"),
-            "ci_high": float("nan"),
-            "observed_rate": float("nan"),
-            "n": n,
-        }
-    rng = random.Random(seed)
-    total_trials = sum(trials)
+
+    if not isinstance(hits, (list, tuple)) or not isinstance(trials, (list, tuple)):
+        raise ValueError("hits and trials must be sequences of 0/1 indicators")
+    if len(hits) != len(trials):
+        raise ValueError(f"hits and trials length mismatch: {len(hits)} != {len(trials)}")
+    hits_v = _validate_binary_indicator("hits", hits)
+    trials_v = _validate_binary_indicator("trials", trials)
+    n = len(hits_v)
+    if n == 0:
+        raise ValueError("hits and trials must be non-empty")
+    for i, (h, t) in enumerate(zip(hits_v, trials_v)):
+        if h > t:
+            raise ValueError(f"hits[{i}]={h} exceeds trials[{i}]={t}")
+    if not isinstance(block_length, int) or isinstance(block_length, bool) or block_length < 1:
+        raise ValueError(f"block_length must be an integer >= 1, got {block_length!r}")
+    if block_length > n:
+        raise ValueError(f"block_length {block_length} exceeds sample size {n}")
+    if not isinstance(reps, int) or isinstance(reps, bool) or reps < 1:
+        raise ValueError(f"reps must be an integer >= 1, got {reps!r}")
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise ValueError(f"seed must be an integer, got {seed!r}")
+    if not isinstance(max_gap_seconds, (int, float)) or isinstance(max_gap_seconds, bool):
+        raise ValueError(f"max_gap_seconds must be a positive finite number, got {max_gap_seconds!r}")
+    if not math.isfinite(float(max_gap_seconds)) or float(max_gap_seconds) <= 0:
+        raise ValueError(f"max_gap_seconds must be a positive finite number, got {max_gap_seconds!r}")
+    total_trials = sum(trials_v)
     if total_trials == 0:
-        return {
-            "block_length": block_length,
-            "reps": reps,
-            "seed": seed,
-            "mean_rate": float("nan"),
-            "ci_low": float("nan"),
-            "ci_high": float("nan"),
-            "observed_rate": float("nan"),
-            "n": n,
-        }
-    observed_rate = sum(hits) / total_trials
-    sample_size = n
+        raise ValueError("trials must contain at least one included observation (trial=1)")
+
+    if timestamps is not None:
+        ts_v = _validate_timestamps(timestamps, n)
+        segments = _timestamp_segment_ranges(ts_v, float(max_gap_seconds))
+    else:
+        segments = [(0, n - 1)]
+
+    valid_starts: list[int] = []
+    for seg_a, seg_b in segments:
+        last_start = seg_b - block_length + 1
+        if last_start >= seg_a:
+            valid_starts.extend(range(seg_a, last_start + 1))
+    if not valid_starts:
+        raise ValueError(
+            f"block_length {block_length} exceeds every contiguous observation segment "
+            f"(segments={[(b - a + 1) for a, b in segments]})"
+        )
+
+    prefix_hits = [0] * (n + 1)
+    prefix_trials = [0] * (n + 1)
+    for i in range(n):
+        prefix_hits[i + 1] = prefix_hits[i] + hits_v[i]
+        prefix_trials[i + 1] = prefix_trials[i] + trials_v[i]
+    start_hits = [prefix_hits[s + block_length] - prefix_hits[s] for s in valid_starts]
+    start_trials = [prefix_trials[s + block_length] - prefix_trials[s] for s in valid_starts]
+    n_starts = len(valid_starts)
+
+    rng = random.Random(seed)
+    observed_rate = sum(hits_v) / total_trials
     reps_rates: list[float] = []
-    block_starts = list(range(0, n - block_length + 1))
-    if not block_starts:
-        block_starts = [0]
+    resampled_total_trials = 0
     for _ in range(reps):
         resampled_hits = 0
         resampled_trials = 0
-        collected = 0
-        while collected < sample_size:
-            start = rng.choice(block_starts)
-            for k in range(block_length):
-                i = start + k
-                if i >= n:
-                    break
-                resampled_hits += hits[i]
-                resampled_trials += trials[i]
-                collected += 1
-                if collected >= sample_size:
-                    break
-        rate = (resampled_hits / resampled_trials) if resampled_trials > 0 else float("nan")
-        reps_rates.append(rate)
+        remaining = n
+        while remaining > 0:
+            k = rng.randrange(n_starts)
+            start = valid_starts[k]
+            take = block_length if block_length <= remaining else remaining
+            if take == block_length:
+                resampled_hits += start_hits[k]
+                resampled_trials += start_trials[k]
+            else:
+                resampled_hits += prefix_hits[start + take] - prefix_hits[start]
+                resampled_trials += prefix_trials[start + take] - prefix_trials[start]
+            remaining -= take
+        if resampled_trials > 0:
+            rate = resampled_hits / resampled_trials
+            if math.isfinite(rate):
+                reps_rates.append(rate)
+                resampled_total_trials += resampled_trials
+
     reps_rates.sort()
-    mean_rate = sum(reps_rates) / len(reps_rates)
-    lo = reps_rates[int((0.025 * (len(reps_rates) - 1)))] if reps_rates else float("nan")
-    hi = reps_rates[int((0.975 * (len(reps_rates) - 1)))] if reps_rates else float("nan")
+    valid_resamples = len(reps_rates)
+    if valid_resamples == 0:
+        mean_rate = lo = hi = float("nan")
+    else:
+        mean_rate = sum(reps_rates) / valid_resamples
+        lo = reps_rates[int(0.025 * (valid_resamples - 1))]
+        hi = reps_rates[int(0.975 * (valid_resamples - 1))]
     return {
         "block_length": block_length,
         "reps": reps,
         "seed": seed,
-        "mean_rate": round(mean_rate, 6),
-        "ci_low": round(lo, 6),
-        "ci_high": round(hi, 6),
+        "resampling_unit": (
+            f"contiguous chronological blocks of {block_length} observations sampled "
+            "with replacement within contiguous segments, truncated to n observations"
+        ),
+        "segment_count": len(segments),
+        "max_segment_observations": max(b - a + 1 for a, b in segments),
+        "max_gap_seconds": float(max_gap_seconds),
+        "mean_rate": round(mean_rate, 6) if math.isfinite(mean_rate) else float("nan"),
+        "exploratory_interval_low": round(lo, 6) if math.isfinite(lo) else float("nan"),
+        "exploratory_interval_high": round(hi, 6) if math.isfinite(hi) else float("nan"),
         "observed_rate": round(observed_rate, 6),
         "n": n,
         "total_trials": total_trials,
-        "resampled_total_trials": sum(1 for r in reps_rates if r == r),
+        "valid_resamples": valid_resamples,
+        "resampled_total_trials": resampled_total_trials,
+        "interpretation": BOOTSTRAP_INTERPRETATION,
     }
 
 

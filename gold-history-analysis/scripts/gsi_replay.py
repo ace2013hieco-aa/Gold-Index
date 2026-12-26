@@ -19,7 +19,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
-    FEATURES, GRID_START, OUT, day_number, load_grid, session_id,
+    EPOCH_DATE,
+    FEATURES,
+    GRID_START,
+    OUT,
+    SLOT_SECONDS,
+    day_number,
+    load_grid,
+    session_id,
 )
 
 LOOKBACK_SECONDS = 60.0 * 86400.0
@@ -65,7 +72,17 @@ def build_raw_features(close, filled, last_filled, seg, filled_idx):
     return raw_ret, raw_code
 
 
-def eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code):
+def eval_mode(mode, c, ts_arr, obs_arr, sess_arr, raw_ret, raw_code):
+    """Evaluate one baseline mode.
+
+    ``ts_arr`` holds original bucket-start labels (kept for tracing). All causal
+    state and time-dependent calculations (baseline lookback cutoff, deque
+    availability timestamps, EMA elapsed time and reset gap) use ``obs_arr``,
+    the effective availability timestamp (bucket start + 30s). A signal from a
+    slot is therefore never treated as available at its bucket-start label.
+    """
+    if len(obs_arr) != c or len(ts_arr) != c:
+        raise ValueError("timestamp arrays must match cycle count")
     if mode == "same_session":
         n_keys = 6
         def key_of(sid):
@@ -76,7 +93,8 @@ def eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code):
             return 0
     else:
         raise ValueError(mode)
-    # Per feature and key: deque of timestamps and deque of values (both maxlen 30)
+    # Per feature and key: deque of effective availability timestamps and
+    # values (both maxlen 30)
     q_ts = [[deque(maxlen=MIN_N) for _ in range(n_keys)] for _ in range(3)]
     q_val = [[deque(maxlen=MIN_N) for _ in range(n_keys)] for _ in range(3)]
     weights = [f[3] for f in FEATURES]
@@ -85,12 +103,12 @@ def eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code):
     sm_arr = array("d", [float("nan")]) * c
     evaluated = bytearray(c)
     reason = bytearray(c)
-    last_sm_ts = None
+    last_sm_obs = None
     last_sm_val = None
     for ci in range(c):
-        ts = ts_arr[ci]
+        obs = obs_arr[ci]
         key = key_of(sess_arr[ci])
-        cutoff = ts - LOOKBACK_SECONDS
+        cutoff = obs - LOOKBACK_SECONDS
         first_reason = 0
         ok_all = True
         fvals = [0.0, 0.0, 0.0]
@@ -122,24 +140,24 @@ def eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code):
             # valid raw feature observations enter the baseline even while
             # the model is still warming up (as in the prototype engine)
             if raw_code[f][ci] == 0:
-                q_ts[f][key].append(ts)
+                q_ts[f][key].append(obs)
                 q_val[f][key].append(raw_ret[f][ci])
         if ok_all:
             raw = 50.0 + 50.0 * (weights[0] * fvals[0] + weights[1] * fvals[1] + weights[2] * fvals[2])
             raw = 0.0 if raw < 0.0 else (100.0 if raw > 100.0 else raw)
             raw_arr[ci] = raw
             evaluated[ci] = 1
-            if last_sm_ts is None:
+            if last_sm_obs is None:
                 sm = raw
             else:
-                dt = ts - last_sm_ts
+                dt = obs - last_sm_obs
                 if dt <= 0 or dt > RESET_GAP_SECONDS:
                     sm = raw
                 else:
                     alpha = 1.0 - 2.0 ** (-(dt / 60.0) / HALF_LIFE_MIN)
                     sm = (1.0 - alpha) * last_sm_val + alpha * raw
             sm_arr[ci] = sm
-            last_sm_ts = ts
+            last_sm_obs = obs
             last_sm_val = sm
         else:
             reason[ci] = first_reason
@@ -156,7 +174,8 @@ def main_and_return_payload(root: Path) -> dict:
     common.TABLES = common.OUT / "tables"
     common.TABLES.mkdir(parents=True, exist_ok=True)
     meta = _json.loads((common.OUT / "dataset_meta.json").read_text(encoding="utf-8"))
-    common.GRID_START = int(meta["grid_start_epoch"])
+    grid_start = int(meta["grid_start_epoch"])
+    common.GRID_START = grid_start
     common.N_GRID = int(meta["grid_slots"])
     t0 = time.perf_counter()
     close, filled, seg, prefix, filled_idx, seg_ranges = load_grid()
@@ -169,17 +188,21 @@ def main_and_return_payload(root: Path) -> dict:
         last_filled[i] = last
     c = len(filled_idx)
     idx_arr = array("i", filled_idx)
-    ts_arr = array("d", (GRID_START + i * 30 for i in filled_idx))
+    # Original grid labels (bucket starts) are preserved for tracing/reporting.
+    ts_arr = array("d", (grid_start + i * SLOT_SECONDS for i in filled_idx))
     # Effective observation time: a 30-second slot labeled at its start covers
-    # [start, start + 30s) and is only complete at start + 30s. A signal derived
-    # from that slot should never be usable before start + 30s.
-    obs_arr = array("d", (GRID_START + i * 30 + 30 for i in filled_idx))
+    # [start, start + 30s) and is only complete at start + 30s. Signals must not
+    # be usable before this availability time, and time-dependent state uses it.
+    obs_arr = array("d", (grid_start + i * SLOT_SECONDS + SLOT_SECONDS for i in filled_idx))
     sess_arr = bytearray(c)
     day_arr = array("i", [0]) * c
-    for ci, i in enumerate(filled_idx):
-        ts = ts_arr[ci]
-        sess_arr[ci] = session_id(ts)
-        day_arr[ci] = day_number(ts)
+    for ci in range(c):
+        # Session and trading-day classification use effective availability
+        # time, so a slot whose end crosses a session/day boundary belongs to
+        # the bucket it is actually observed in.
+        obs = obs_arr[ci]
+        sess_arr[ci] = session_id(obs)
+        day_arr[ci] = day_number(obs)
     print(f"cycles={c} prepared in {time.perf_counter()-t0:.1f}s")
     t1 = time.perf_counter()
     raw_ret, raw_code = build_raw_features(close, filled, last_filled, seg, filled_idx)
@@ -190,7 +213,7 @@ def main_and_return_payload(root: Path) -> dict:
     modes = {}
     for mode in ("same_session", "continuous"):
         t2 = time.perf_counter()
-        modes[mode] = eval_mode(mode, c, ts_arr, sess_arr, raw_ret, raw_code)
+        modes[mode] = eval_mode(mode, c, ts_arr, obs_arr, sess_arr, raw_ret, raw_code)
         ev = modes[mode]["evaluated"]
         print(f"{mode}: evaluated={sum(ev)}/{c} ({sum(ev)/c*100:.2f}%) in {time.perf_counter()-t2:.1f}s")
         payload = {
@@ -200,6 +223,12 @@ def main_and_return_payload(root: Path) -> dict:
         "obs": obs_arr,
         "sess": sess_arr,
         "day": day_arr,
+        "timing": {
+            "slot_seconds": SLOT_SECONDS,
+            "bucket_label": "bucket_start_utc",
+            "effective_observation": "bucket_start_utc + 30s",
+            "state_and_session_day_classification": "effective_observation",
+        },
         "modes": modes,
     }
     return payload

@@ -69,19 +69,19 @@
       },
       {
         "path": "gold-history-analysis/scripts/gsi_replay.py",
-        "purpose": "replay GSI gold-momentum baseline on the 30-second grid",
+        "purpose": "replay GSI gold-momentum baseline on the 30-second grid; bucket-start labels preserved and effective observation time (bucket start + 30s) used for causal state, session/day classification, EMA timing, baseline cutoffs and forward outcomes",
         "hash_sha256": null,
         "version": "research script in this workspace; exact version hash not computed here"
       },
       {
         "path": "gold-history-analysis/scripts/gsi_evidence.py",
-        "purpose": "coverage, suppression, boundary, hit-rate, bucket and session evidence",
+        "purpose": "coverage, suppression, boundary, hit-rate, bucket and session evidence; emits no Wilson ci95 columns and writes exploratory block-bootstrap sensitivity intervals",
         "hash_sha256": null,
         "version": "research script in this workspace; exact version hash not computed here"
       },
       {
         "path": "gold-history-analysis/scripts/common.py",
-        "purpose": "shared helpers, Wilson CI and block bootstrap",
+        "purpose": "shared helpers, effective-observation timing, legacy descriptive-only Wilson band and validated block bootstrap",
         "hash_sha256": null,
         "version": "research script in this workspace; exact version hash not computed here"
       }
@@ -112,7 +112,11 @@
       "gold-history-analysis/out/tables/*",
       "gold-history-analysis/REPORT.md"
     ],
-    "label_for_existing_outputs": "require recomputation or explicit reinterpretation before reuse under corrected timestamp semantics"
+    "label_for_existing_outputs": "require recomputation or explicit reinterpretation before reuse under corrected timestamp semantics",
+    "legacy_output_corrections": [
+      "2026-12-26: misleading ci95 column headers in gold-history-analysis/out/tables/gsi_evidence.csv were relabelled legacy_descriptive_wilson_band_* / legacy_descriptive_nonoverlap_wilson_band_* without recomputation or value changes; outputs remain legacy/unvalidated",
+      "2026-12-26: corrected evidence generator writes no Wilson ci95 columns and emits gsi_hit_bootstrap_sensitivity.csv for exploratory dependence-aware intervals"
+    ]
   },
   "limitations": [
     "Original file not present; no hash, size, or file-level audit can be performed here.",

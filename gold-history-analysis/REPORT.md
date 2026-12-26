@@ -1,9 +1,11 @@
 # XAUUSD Historical Data — Quality Audit, First-Pass Analysis, and GSI Baseline Replay
 
-**Date:** 2026-12-25  
-**Input:** `C:\XAUUSD_Tick25_All.csv` (121,716,315 bytes, read-only; not copied or redistributed)  
-**Work folder:** `gold-history-analysis/`  
-**Status:** Research analysis only. Nothing in the frozen `gsi-step0a` prototype, configs, exports, or tests was changed.
+**Date:** 2026-12-25 (legacy output; not recomputed)
+**Input:** `C:\XAUUSD_Tick25_All.csv` (absent from the current workspace; prior reported size 121,716,315 bytes, not verified here; not copied or redistributed)
+**Work folder:** `gold-history-analysis/`
+**Status:** Research analysis only, **LEGACY / UNVALIDATED under corrected timing semantics**. Nothing in the frozen `gsi-step0a` prototype, configs, exports, or tests was changed.
+
+> **LEGACY / UNVALIDATED NOTICE (added 2026-12-26).** The results in this report were produced before the MAJOR 7 correction to effective observation timing and before the MAJOR 8/9 statistical/provenance corrections. The original CSV is absent from the workspace, so outputs under `out/` were **not recomputed** and no numbers were fabricated or overwritten. Treat all results below as exploratory legacy artefacts pending recomputation from the original source. The corrected scripts (`gsi_replay.py`, `gsi_evidence.py`, `common.py`, `build_dataset.py`) are validated only by synthetic regression tests, not against this historical dataset. Wilson intervals appearing in the old outputs are legacy descriptive bands only and are not emitted by the corrected evidence generator; the misleading `ci95` column headers in `out/tables/gsi_evidence.csv` were relabelled `legacy_descriptive_wilson_band_*` without changing values. See `out/LEGACY_UNVALIDATED.md` and `reports/2026-12-26-step0a-audit-corrections.md`.
 
 ---
 
@@ -163,7 +165,7 @@ A research replica of `configs/gsi-momentum-baseline@0.1.0.json` was run over th
 - Baseline: **30 strictly prior valid raw samples within 60 days**, per subfeature; median/MAD normalisation `(x − median) / max(1.4826·MAD, floor)`; z clipped at ±3; feature score clipped to ±1.
 - Score: `GSI = 50 + 50 × (0.40·f₁ + 0.35·f₂ + 0.25·f₃)`; **5-minute half-life irregular EMA**, reset when the gap from the previous scored cycle exceeds 15 minutes.
 - Outcomes: simple close-to-close forward return at **+15 / +30 / +60 min**, resolved at the first filled grid slot at or after the target slot within 3 slots (≤90 s on the grid; unresolved otherwise).
-- Session buckets and US-Eastern DST logic are copied from `gsi-step0a/gsi/timeutil.py` (Asia 19–03, London 03–08, overlap 08–12, New York 12–17, off-hours 17–19, weekend closed ET); a bucket is assigned from its start label.
+- Session buckets and US-Eastern DST logic are copied from `gsi-step0a/gsi/timeutil.py` (Asia 19–03, London 03–08, overlap 08–12, New York 12–17, off-hours 17–19, weekend closed ET). The corrected replay assigns each slot to session/trading-day using its effective observation time (bucket start + 30 s), not its bucket-start label.
 
 Two baseline-key variants were compared:
 
@@ -172,7 +174,7 @@ Two baseline-key variants were compared:
 | `same_session` | 30 prior valid raw samples from the **same coarse session bucket** (current 0.1.0 rule) |
 | `continuous` | 30 prior valid raw samples **pooled across all sessions** (research sensitivity) |
 
-**This is not an official engine backtest.** The live engine consumes multi-endpoint snapshots with source-age/skew checks; here we only have one XAUUSD series resampled to 30-second last closes. Grid timestamps label **bucket starts**, not trade times: the close stored at label `t` is the last raw bar in `[t, t + 30 s)`, so the information is only complete at `t + 30 s`. The replica treats `t + 30 s` as the effective decision time; anchor lags (90 s tolerance) and forward horizons are checked on 30-second slot labels, an approximation of the live engine's exact snapshot-age checks. Within that grid convention the replay is causal (no future bucket is used), deterministic and reproducible from `gold-history-analysis/scripts/`; intra-bucket path and sub-30-second timing are not modelled. There are no silver, FX or synthetic-USD endpoints, so only the gold-momentum baseline can be examined.
+**This is not an official engine backtest.** The live engine consumes multi-endpoint snapshots with source-age/skew checks; here we only have one XAUUSD series resampled to 30-second last closes. Grid timestamps label **bucket starts**, not trade times: the close stored at label `t` is the last raw bar in `[t, t + 30 s)`, so the information is only complete at `t + 30 s`. The corrected replica preserves bucket-start labels for tracing and treats `t + 30 s` as the effective availability time for causal state, session/trading-day classification, EMA timing, baseline cutoffs and forward-outcome timing; anchor lags (90 s tolerance) are checked on the 30-second grid, an approximation of the live engine's exact snapshot-age checks. Within this timing convention the replay is causal (no future bucket is used), deterministic and reproducible from `gold-history-analysis/scripts/` once the original CSV is available; intra-bucket path and sub-30-second timing are not modelled. There are no silver, FX or synthetic-USD endpoints, so only the gold-momentum baseline can be examined. **The checked-in outputs under `out/` predate this correction and remain legacy/unvalidated.**
 
 ### 4.2 Coverage and suppression
 
@@ -222,9 +224,9 @@ Suppression reasons (primary, first missing subfeature):
 
 ### 5.1 Headline hit rates
 
-Directional call: smoothed GSI > 50 predicts a positive forward return; < 50 predicts a negative return. No evaluated snapshot had a smoothed score of exactly 50. The 95% interval is Wilson binomial and is **too narrow** for overlapping snapshots; treat it only as a descriptive range. “No-skill” is the hit rate expected from randomly assigning the same mix of bull/bear calls given the sample's actual up- and down-move shares (zero-return outcomes count as misses).
+Directional call: smoothed GSI > 50 predicts a positive forward return; < 50 predicts a negative return. No evaluated snapshot had a smoothed score of exactly 50. The Wilson 95% intervals in the legacy outputs are **too narrow** for overlapping serially dependent snapshots and are not valid inferential confidence intervals; treat them only as legacy descriptive ranges. Corrected `gsi_evidence.py` removes those columns and writes exploratory block-bootstrap sensitivity intervals (multiple block lengths, explicit resampling unit/seed/reps, gaps not bridged) that are not significance or predictive-skill claims; see `gsi_hit_bootstrap_sensitivity.csv` when regenerated from source. “No-skill” is the hit rate expected from randomly assigning the same mix of bull/bear calls given the sample's actual up- and down-move shares (zero-return outcomes count as misses).
 
-| Mode | Horizon | Resolved | Hit rate | 95% CI | Forward up-share | No-skill | Edge vs no-skill | Non-overlap n / hit rate / edge |
+| Mode | Horizon | Resolved | Hit rate | Legacy descriptive Wilson band (not inferential) | Forward up-share | No-skill | Edge vs no-skill | Non-overlap n / hit rate / edge |
 |---|---:|---:|---:|---|---:|---:|---:|---|
 | same_session | 15 m | 551,155 | 49.43% | 49.29–49.56% | 51.53% | 49.89% | **−0.47 pp** | 18,508 / 49.75% / −0.16 pp |
 | same_session | 30 m | 544,986 | 49.96% | 49.82–50.09% | 51.78% | 49.90% | +0.05 pp | 9,153 / 49.95% / +0.09 pp |
@@ -323,7 +325,7 @@ All outputs are under `gold-history-analysis/`:
 | `scripts/anomaly_check.py`, `out/anomaly_check.json` | Extreme-move context scan |
 | `scripts/analyze_market.py`, `out/summary_market.json`, `out/tables/` | Descriptive market, session, daily, monthly, momentum tables |
 | `scripts/gsi_replay.py`, `out/gsi_replay.pkl` | Research replica of the GSI gold-momentum baseline, both baseline modes |
-| `scripts/gsi_evidence.py`, `out/summary_gsi.json`, `out/tables/gsi_*.csv` | Coverage, suppression, boundary, hit-rate, bucket and session evidence |
+| `scripts/gsi_evidence.py`, `out/summary_gsi.json`, `out/tables/gsi_*.csv` | Coverage, suppression, boundary, hit-rate, bucket and session evidence (checked-in outputs are legacy/unvalidated) |
 | `scripts/make_charts.py`, `out/charts/*.svg` | Charts embedded in this report |
 | `out/all_gaps.csv`, `out/gsi_reopen_delays_*.csv`, `out/gsi_transition_delays_gt60s_*.csv` | Gap and delay detail |
 
@@ -341,4 +343,4 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py gold-history-analysis\scripts\make_charts.py
 ```
 
-The raw CSV remains untouched at `C:\XAUUSD_Tick25_All.csv`.
+The raw CSV was reported in a prior environment at `C:\XAUUSD_Tick25_All.csv`; it is **not present in the current workspace**, so these outputs remain legacy/unvalidated and were not recomputed.

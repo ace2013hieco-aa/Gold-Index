@@ -23,7 +23,7 @@ Runtime needs only Python 3.12 standard library, SQLite and a browser. No pip in
 | `gsi/archive.py` | Permanent daily archive: UTC day folders (`data/daily/`, `data/simulated/daily/`), lifecycle, checksums, revisions/audit, verification, regeneration, read-only day access and matched comparisons. |
 | `configs/*.json` | Versioned model parameters (weights, gates, smoothing, horizons). Config hash is tracked. |
 | `web/index.html`, `web/app.js`, `web/styles.css` | Vanilla JS dashboard. `app.js` holds the chart, interaction and tooltip code. |
-| `tests/` | 170 `unittest` tests (155 original + 15 archive tests). No network access. |
+| `tests/` | 199 pytest tests + 88 subtests (`python -m unittest discover` sees 174 unittest cases). No network access. |
 | `tools/ui_smoke.py`, `tools/ui_chart_check.py`, `tools/ui_archive_check.py`, `tools/ui_screens.py`, `tools/cdp_client.py` | Headless Chrome smoke, chart and historical-archive checks, screenshot capture. |
 | `tools/verify_archive.py` | Verifies any archive folder, including the committed sample `data/sample/daily/2026-12-23/`. |
 | `specifications/`, `reports/`, `ROADMAP.md`, `data-sources/` | Methodology spec, archive storage and historical dashboard specs, dated reports, roadmap, source register. |
@@ -55,6 +55,7 @@ Gold-API.com (8 endpoints)
 
 ```sh
 # Unit and integration tests (no network, temp stores)
+python -m pytest tests/ -q --tb=short
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Start the live dashboard on http://127.0.0.1:8765/
@@ -76,7 +77,7 @@ Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `
 
 ## Known limits
 
-1. **Exploratory only.** Evidence is a short overlapping 30-second sample from one window. No significance tests or skill claims. It does not approve GSI v1.0.
+1. **Exploratory only, Step 0A unapproved.** Step 0A is pending owner review and not approved. Evidence is a short overlapping 30-second sample from one window. No significance tests or skill claims. See `reports/2026-12-26-step0a-audit-corrections.md` for the current verification status.
 2. **Not a probability or signal.** 0–100 is directional sentiment; 50 is neutral.
 3. **Source quality.** Gold-API.com is an aggregator (~30 s updates), not exchange data. Staleness and skew gates reduce risk but do not remove it.
 4. **No warm-start history.** Live scores start after ~75 minutes of warm-up (150 cycles). History exists only from polling; paid history is not used.
@@ -85,7 +86,8 @@ Options: `--port`, `--host`, `--no-collector`. `start.sh` and `start.bat` wrap `
 7. **Outcome gaps.** A missing tick in the 90-second tolerance gives `UNRESOLVED`; gaps are not filled.
 8. **Security scope.** Local server, no authentication, no multi-user support, no broker or trading code. Do not expose it to untrusted networks.
 9. **Simulated data is never evidence.** It exists only for UI demonstration.
-10. **Archives are local files.** Generated archive trees under `data/daily/` and `data/simulated/daily/` are gitignored local evidence and are never auto-deleted; copy them explicitly to restore history on another machine (see `specifications/daily-research-archive.md`).
+10. **Archives are local files.** Generated archive trees under `data/daily/` and `data/simulated/daily/` are gitignored local evidence and are never auto-deleted; copy them explicitly to restore history on another machine (see `specifications/daily-research-archive.md`). Docker simulated persistence and image exclusion are verified; valid live observation capture inside Docker remains unverified because container TLS handshakes to Gold-API timed out on 2026-12-26.
+11. **Historical research outputs are legacy/unvalidated.** `gold-history-analysis/out/*` predates the corrected effective-observation timing semantics. The original CSV is absent, so nothing was recomputed; do not treat those historical results as validated under the corrected timing.
 
 ## Zip contents
 

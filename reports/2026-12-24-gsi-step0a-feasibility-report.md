@@ -5,6 +5,8 @@
 **Status:** Step 0A feasibility prototype complete (`v0.1.0`, provisional research)
 **Scope guardrails:** research prototype only — **not a probability, not a forecast, not GSI v1.0, not investment advice, no trading, no broker connectivity, no paid/keyed data sources, no access-control bypassing**
 
+> **Later status note (2026-12-26):** The counts, Docker-availability statement, and repository status in this 2026-12-24 report reflect that date and are superseded for current status. Current full suite: **199 passed, 88 subtests passed in 52.56s** (`python -m unittest discover` sees 174 test cases). Docker 29.10.2 is available; simulated archive persistence and image exclusion are verified, while valid LIVE real-observation persistence inside Docker remains **unverified** due to container TLS timeout (`0/8` endpoints). Remote `origin` is configured (`https://github.com/ace2013hieco-aa/Gold-Index.git`, branch `main`); prior commits through `caa2334` and the 2026-12-26 correction commit were pushed. The original historical CSV is absent, so `gold-history-analysis/out/*` remain legacy/unvalidated. **Step 0A remains pending owner review and NOT approved.** See `reports/2026-12-26-step0a-audit-corrections.md`.
+
 This report closes Step 0A. It records the delivered prototype, the final frozen real-data evidence and exports, the isolated simulated demo, verification results, disclosed gaps and repository status. **It does not approve GSI v1.0 or any work beyond Step 0A.**
 
 ---

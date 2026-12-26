@@ -1,8 +1,8 @@
 # GSI Roadmap
 
 **Current stage:** Step 0A — GSI Browser-Based Intraday Feasibility Prototype
-**Status date:** 2026-12-25
-**Status:** Step 0A deliverables complete and verified, including the permanent daily research archive (2026-12-25); **no approval for GSI v1.0 and no work beyond Step 0A has been granted.** Nothing below the "Step 0A" section is authorized or started.
+**Status date:** 2026-12-26
+**Status:** Step 0A deliverables implemented and verified for feasibility demonstration, including the permanent daily research archive (2026-12-25) and the 2026-12-26 audit corrections; **pending owner review — Step 0A is NOT approved and no approval for GSI v1.0 or any work beyond Step 0A has been granted.** Nothing below the "Step 0A" section is authorized or started.
 
 Guiding rules for every stage: free, access-respecting data sources only; no bypassing access controls; no paid feeds, broker credentials, OAuth or order execution unless explicitly authorized in a later scope; explicit provenance labels and disclosures; simulated data isolated and labelled; no look-ahead or neutral imputation; no predictive claim from tiny samples.
 
@@ -12,7 +12,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 
 **Question:** can a browser-based intraday GSI be built and run from free, permissible data sources with transparent, causal methodology and honest handling of warm-up, missing data, staleness and evidence?
 
-**Status: COMPLETE for feasibility demonstration (provisional research; not GSI v1.0).**
+**Status: deliverables implemented and audited; PENDING OWNER REVIEW — NOT APPROVED (provisional research; not GSI v1.0).**
 
 | Deliverable | Status | Where / verification |
 |---|---|---|
@@ -29,18 +29,19 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Real-data live exports + SHA-256 manifest | Done | `exports/live/` (see dated report for counts/hashes) |
 | Source register with context-only, excluded and rejected sources | Done | `data-sources/source-register.md`; `/api/sources` |
 | Methodology specification | Done | `specifications/GSI-browser-prototype-methodology.md` |
-| Tests and QA | Done | stdlib test suite passing (current run `python -m pytest tests/ -q --tb=short`: 174 passed, 88 subtests passed; includes archive, timestamp-alignment, block-bootstrap and provenance-manifest tests); see dated reports |
-| Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md` |
-| Local git repository | Initialized and committed locally with portable MinGit 2.56.1.windows.2; **no remote configured and nothing pushed** | Commit hash recorded in the delivery summary and `git log -1`; no remote URL/credentials were supplied and none was invented |
+| Tests and QA | Done, passing | `python -m pytest tests/ -q --tb=short`: **199 passed, 88 subtests passed**; `python -m unittest discover -s tests -t . -p 'test_*.py'`: **Ran 174 tests, OK**; includes archive, timestamp-alignment, block-bootstrap, provenance-manifest and parse_ts tests; see `reports/2026-12-26-step0a-audit-corrections.md` |
+| Setup docs, launchers, Docker wrapper, dated report | Done | `README.md`, `start.bat`, `start.sh`, `Dockerfile`, `reports/2026-12-24-gsi-step0a-feasibility-report.md`, `reports/2026-12-26-step0a-audit-corrections.md` |
+| Git repository and remote | `origin` configured (`https://github.com/ace2013hieco-aa/Gold-Index.git`, branch `main`); prior commits through `caa2334` pushed; 2026-12-26 correction commit pushed | Commit hash recorded in the delivery summary and `git log -1`; no credentials or broker access stored |
 
 **Known Step 0A constraints / accepted gaps (documented, not hidden):**
 - Live minute history is accumulated by polling only (Gold-API minute history is key/premium-gated and not bypassed); ~75 minutes of initial warm-up before scores appear. Baselines are pooled across sessions, so session transitions do not reset warm-up.
 - Active composite has three provisional factors (gold momentum 60%, synthetic USD 25%, silver 15%). Order flow, live Treasury yields and live safe-haven/VIX are excluded and disclosed due to lack of verified free sources.
 - Synthetic USD basket follows the official ICE USDX formula but is **not official ICE DXY**.
 - BLS CPI/NFP calendar returns HTTP 403 at discovery; not bypassed; disclosed as `UNAVAILABLE`.
-- Evidence is a short, serially dependent, non-independent sample; no significance or predictive validity is claimed.
-- Sessions are coarse, DST-aware time buckets, not an exchange calendar or holiday-aware schedule.
-- Dockerfile was written as a standard wrapper but Docker was not available in the build environment to execute it. Browser QA was run in headless Chrome on the build host.
+- Evidence is a short, serially dependent, non-independent sample. Current evidence-generation schema emits no Wilson `ci95` columns; exploratory block-bootstrap intervals with explicit block-length sensitivity and dependence assumptions are reported instead. No significance or predictive validity is claimed.
+- Historical research replay outputs under `gold-history-analysis/out/` predate the MAJOR 7 effective-availability timing correction and are retained as legacy/unvalidated; the original CSV is absent, so they were not recomputed or replaced with fabricated evidence.
+- Sessions are coarse, DST-aware time buckets, not an exchange calendar or holiday-aware schedule; research replay classification uses effective availability times (bucket start + 30 s).
+- Docker 29.10.2 is available in the current environment. Committed scripts verify SIMULATED archive persistence across container recreation (identical manifest/checksum hashes) and image exclusion of generated daily archive trees. A controlled LIVE-mode attempt with the approved free Gold-API.com collector captured `0/8` endpoints inside the container because outbound TLS handshakes timed out (host HTTPS succeeded); valid real live-observation persistence in Docker therefore remains **unverified**.
 - Daily archives are local evidence files: generated trees under `data/daily/` (live) and `data/simulated/daily/` (simulated) are gitignored and must be copied explicitly to move full history to another machine. The committed `data/sample/daily/2026-12-23/` is a SIMULATED format example only. Archives are never deleted automatically; backup retention stays separate from the archive.
 
 ---
@@ -83,11 +84,12 @@ Any future stage must ship with: versioned configs, updated methodology/source r
 | 2026-12-23 | Exclude order flow, live Treasury yields and safe haven; disclose as `UNAVAILABLE` | No verified free, permissible sources; no proxies or fabrication |
 | 2026-12-23 | Text-only MVP with embedded Python stdlib, SQLite, vanilla JS and Canvas charts | Zero install/CDN dependencies; shareable on systems with Python 3.12+; strict CSP |
 | 2026-12-24 | Treat live evidence and ablation as exploratory only; no predictive claim; no GSI v1.0 approval | Tiny, overlapping, serially dependent sample from a single accumulation window |
-| 2026-12-24 | Remaining docs/scripts/screenshots/exports finalized; no remote/push | No authorized GitHub remote or credentials were supplied |
+| 2026-12-24 | Remaining docs/scripts/screenshots/exports finalized; no remote/push at that time (superseded: origin later configured and commits through 2026-12-26 pushed) | No authorized GitHub remote or credentials were supplied on 2026-12-24 |
 | 2026-12-25 | Add permanent UTC daily research archive as a Step 0A requirement: live `data/daily/YYYY-MM-DD/`, simulated `data/simulated/daily/YYYY-MM-DD/`, eight files with exact checksums and manifest | Owner requirement: every day collected must stay inspectable from the dashboard; SQLite remains the authoritative store and the archive is a deterministic idempotent export |
 | 2026-12-25 | Lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED` (or `INTEGRITY_ERROR`); finalize only after all eligible 15/30/60 m outcomes are `RESOLVED` or `UNRESOLVED` | Prevent finalising an incomplete day; never invent future observations |
 | 2026-12-25 | Finalized archives are immutable: late/changed canonical content goes to `_revisions/<date>/<revision-id>/` with audit entry; regeneration from SQLite is explicit and audited | Preserve original evidence and distinguish original scores from later recalculation runs |
 | 2026-12-25 | Historical views read archive files only; same-day comparisons match exact `as_of`, cross-day comparisons match exact UTC time-of-day; no interpolation | Read-only history must not silently recalculate old scores with current configs; compare only matched observations |
 | 2026-12-25 | Commit a small verified SIMULATED sample archive (`data/sample/daily/2026-12-23/`); keep generated live/simulated archive trees gitignored and never auto-deleted | Provide visible proof of format/checksums without committing personal live research state or 100+ MB runtime archives |
-| 2026-12-25 | Permanent daily research archive completed and verified within Step 0A; no remote configured, nothing pushed | Deliverable requested inside Step 0A; `git remote -v` is empty so no push was possible and none was claimed |
+| 2026-12-25 | Permanent daily research archive completed and verified within Step 0A; no remote configured, nothing pushed at that time (superseded: origin later configured and commits through 2026-12-26 pushed) | Deliverable requested inside Step 0A; `git remote -v` was empty on 2026-12-25 so no push was possible then |
 | 2026-12-25 | Adversarial audit continuations added: CRITICAL 3A/3B, MAJOR 6–9, full suite re-run, dated report | Corrections and evidence added for independent review; Step 0A not approved by this work |
+| 2026-12-26 | Fixed MAJOR 6–9 and CRITICAL 3B per audit: isolated SIMULATED archive benchmark phases; effective observation timing vs bucket-start labels; block-bootstrap sensitivity replacing Wilson columns in generated outputs; strict aware ISO-8601 timestamp parsing; reproducible Docker simulated persistence/image-exclusion scripts run | Defects reproduced and regression-tested; original CSV absent so historical outputs remain legacy/unvalidated; container live TLS blocked; Step 0A remains unapproved pending owner review |

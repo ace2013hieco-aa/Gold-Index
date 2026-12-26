@@ -4,6 +4,8 @@
 **Scope:** ROADMAP.md Step 0A requirement: permanent daily research archive, historical dashboard navigation/comparisons, lifecycle, integrity, tests, docs, sample archive, screenshots.
 **Status:** Complete and verified within Step 0A. No new paid data source, no broker/trading code, no weight optimisation, no Step 1 work, and no advance of the ROADMAP beyond Step 0A.
 
+> **Later status note (2026-12-26):** The test count (170), Docker/network note, and repository status in this 2026-12-25 report reflect that date and are superseded for current status. Current full suite: **199 passed, 88 subtests passed in 52.56s** (174 unittest cases). Docker 29.10.2 is available; simulated archive persistence/image exclusion are verified, while valid LIVE real-observation persistence inside Docker remains **unverified** due to container TLS timeout (`0/8` endpoints). Remote `origin` is configured (`https://github.com/ace2013hieco-aa/Gold-Index.git`, branch `main`); prior commits through `caa2334` and the 2026-12-26 correction commit were pushed. The original historical CSV is absent, so `gold-history-analysis/out/*` remain legacy/unvalidated. **Step 0A remains pending owner review and NOT approved.** See `reports/2026-12-26-step0a-audit-corrections.md`.
+
 ---
 
 ## 1. What was built

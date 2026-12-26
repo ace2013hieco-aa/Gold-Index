@@ -1,5 +1,9 @@
 # XAUUSD historical analysis and GSI gold-momentum replay
 
+> **LEGACY / UNVALIDATED OUTPUTS (status as of 2026-12-26).** The original input CSV `C:\XAUUSD_Tick25_All.csv` is **not present in this workspace**, with no verified hash, size, recorder, licence or timezone metadata. Everything under `out/` (including `out/gsi_replay.pkl`, `out/summary_gsi.json`, `out/tables/`, `out/charts/`) and the findings in `REPORT.md` were generated **before** the MAJOR 7 effective-observation timing correction (`obs = bucket_start + 30s` for session/trading-day classification, EMA timing, baseline cutoffs and forward-outcome timing). They were **not recomputed** and must not be treated as validated under the corrected semantics. The original CSV remains read-only and absent; no historical results were fabricated or overwritten. See `data-sources/historical-input-manifest.json` and `out/LEGACY_UNVALIDATED.md`.
+>
+> The research scripts in `scripts/` have since been corrected: `build_dataset.py parse_ts()` rejects naive/invalid timestamps and requires explicit offsets; `gsi_replay.py` separates bucket-start labels from effective availability time; `gsi_evidence.py` emits no Wilson `ci95` columns and writes block-bootstrap sensitivity intervals instead. Synthetic tests validate the corrected code paths only; they are not historical validation.
+
 Exploratory analysis of `C:\XAUUSD_Tick25_All.csv` (1,829,776 raw XAUUSD bars, 2025-06-15 23:59 UTC → 2026-04-15 02:53 UTC) and a research-only replay of the `gsi-momentum-baseline@0.1.0` rules on a 30-second close grid.
 
 **Start with [REPORT.md](REPORT.md)** — it contains the full findings, tables, charts, method, caveats and reproduction commands.
@@ -25,21 +29,21 @@ Exploratory analysis of `C:\XAUUSD_Tick25_All.csv` (1,829,776 raw XAUUSD bars, 2
 | Path | Contents |
 |---|---|
 | `REPORT.md` | Main report (findings, method, tables, charts, limitations) |
-| `scripts/common.py` | Shared grid loading, ET session helpers, quantiles, Wilson CI, Pearson correlation |
+| `scripts/common.py` | Shared grid loading, ET session helpers, effective-observation timing helpers, quantiles, Pearson correlation, descriptive-only Wilson interval and validated block bootstrap |
 | `scripts/quick_scan.py` | One-pass streaming integrity/cadence audit of the raw CSV |
 | `scripts/build_dataset.py` | Raw CSV → 30-second UTC close grid, gaps, `dataset_meta.json` |
 | `scripts/anomaly_check.py` | Extreme-move context scan (`out/anomaly_check.json`) |
 | `scripts/analyze_market.py` | Descriptive market/session/daily/monthly/momentum statistics |
 | `scripts/gsi_replay.py` | Research replica of the GSI gold-momentum baseline (both baseline modes) |
-| `scripts/gsi_evidence.py` | Coverage, suppression, boundary, hit-rate, bucket and session evidence |
+| `scripts/gsi_evidence.py` | Coverage, suppression, boundary, hit-rate, bucket, session evidence and block-bootstrap sensitivity (no Wilson CI output columns) |
 | `scripts/make_charts.py` | Renders the six SVG charts embedded in the report |
-| `out/` | Grid (`grid30_close.csv`), replay pickle, JSON summaries, logs |
-| `out/tables/` | CSV tables used in the report |
-| `out/charts/` | Six SVG charts |
+| `out/` | Legacy/unvalidated grid (`grid30_close.csv`), replay pickle, JSON summaries, logs (not recomputed) |
+| `out/tables/` | Legacy/unvalidated CSV tables used in the report |
+| `out/charts/` | Six legacy SVG charts |
 
 ## Reproduce
 
-All scripts use only the Python standard library (Python 3.11+). From `C:\Users\Administrator\Documents\Default Project`:
+The original CSV is absent from this workspace; the historical pipeline cannot currently be rerun from source. The commands below would require the original read-only CSV and would overwrite legacy outputs only after explicit owner approval. All scripts use only the Python standard library (Python 3.11+). From the project root:
 
 ```powershell
 $py = 'C:\Users\Administrator\AppData\Local\Temp\2\opencode\tools\python\python.exe'
@@ -53,4 +57,4 @@ $env:PYTHONIOENCODING = 'utf-8'
 & $py gold-history-analysis\scripts\make_charts.py
 ```
 
-The raw input `C:\XAUUSD_Tick25_All.csv` is read-only and is not copied into this folder.
+The raw input `C:\XAUUSD_Tick25_All.csv` is read-only and is not copied into this folder. It is not present in the current workspace, so the existing outputs remain legacy/unvalidated.

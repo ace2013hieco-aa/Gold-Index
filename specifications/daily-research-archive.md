@@ -228,18 +228,12 @@ VOLUME ["/app/runtime", "/app/data"]
 
 The `.dockerignore` keeps the generated local trees `data/daily/` and `data/simulated/daily/` out of the image. A built image ships only source and the committed sample archive under `data/sample/`; it does not package your accumulated research archives into the image. If you copy a built image to another machine and run it without both volumes, the operational database is lost and the daily archives the container wrote since the last volume mount are lost.
 
-Persistence verification checklist (run in a Docker-enabled environment):
+Committed verification scripts (run from the project root; outputs committed under `tools/`):
 
-1. Build the image: `docker build -t gsi-step0a:0.1.0 .`
-2. Create the data volume: `docker volume create gsi-step0a-data`
-3. Run the container with both volumes and let it write at least one archive day, for example:
-   - `docker run --rm -p 127.0.0.1:8765:8765 -v gsi-step0a-runtime:/app/runtime -v gsi-step0a-data:/app/data gsi-step0a:0.1.0`
-   - Or run a simulated archive explicitly: `docker run --rm -v gsi-step0a-data:/app/data gsi-step0a:0.1.0 python run.py simulate --minutes 300 --seed 20261223 --end 2026-12-23T21:00:00Z --export`
-4. Stop and remove the container.
-5. Recreate the container with the same named volumes.
-6. Verify the archive survived: `docker run --rm -v gsi-step0a-data:/app/data gsi-step0a:0.1.0 python tools/verify_archive.py /app/data/sample/daily/2026-12-23` (or the day you wrote), or mount the volume and run `python run.py archive --verify` / `python run.py archive --simulated --verify` from the mounted host path.
-7. Confirm that the archive is readable, passes integrity checks and still contains the expected lifecycle/status, record counts and config hashes.
+1. `sh tools/docker_persistence_sim.sh`, `powershell -File tools/docker_persistence_sim.ps1` or `cmd /c tools\docker_persistence_sim.cmd` — builds the image, creates fresh runtime/data named volumes, writes the SIMULATED fixture archive to `/app/data/simulated/daily/2026-12-23`, verifies the exact folder inside containers with `tools/verify_archive.py`, recreates the container on the same volumes, re-verifies, and compares `sha256sum` of `manifest.json` and `checksums.sha256` before/after. Outputs: `tools/docker_persistence_output.txt`, `tools/docker_persistence_output_ps1.txt`, `tools/docker_persistence_output_cmd.txt`.
+2. `bash tools/docker_image_exclusion_check.sh` — exits non-zero unless `/app/data/daily` and `/app/data/simulated/daily` contain zero files in the image and the committed sample archive is present. Output: `tools/docker_image_exclusion_output.txt`.
+3. `bash tools/docker_persistence.sh` — controlled LIVE-mode attempt using the approved free Gold-API.com collector on fresh named volumes, verifying the resulting `/app/data/daily/YYYY-MM-DD` archive before/after recreation and comparing manifest/checksum hashes. Output: `tools/docker_live_persistence_output.txt`.
 
-Image-exclusion check: after building, run `docker run --rm gsi-step0a:0.1.0 ls -la /app/data` and confirm the image does not ship a populated `daily/` or `simulated/daily/` tree (only the directories the `RUN` step created and the committed `data/sample/` remain). The generated trees are written at runtime under the mounted `/app/data` volume.
+2026-12-26 results: the SIMULATED archive persisted across container recreation with identical `manifest.json` and `checksums.sha256` hashes and zero verification errors; image exclusion passed (0 files under both generated daily trees, 8 files in the committed sample). The `.sh`, `.ps1` and `.cmd` simulated runs all exited 0 (each run's before/after hashes are in its own output file; hashes differ across runs because manifest timestamps differ, but each run proves identity across recreation). The LIVE-mode script ran and archived/recreated hashes matched, but container HTTPS requests to `api.gold-api.com` timed out (`endpoints_ok: 0/8`, `URLError: handshake operation timed out`) even though the host request succeeded. Valid real live-observation capture and persistence inside Docker therefore remain **unverified**; no endpoints were fabricated.
 
-The operations above are the authoritative evidence for Docker persistence. If Docker is unavailable in the current environment, persistence is **not verified** here and must be completed with the steps above before this correction can be treated as verified.
+The authoritative evidence is the committed scripts and their captured outputs. If Docker is unavailable in another environment, persistence is **not verified** there and must be completed with the committed scripts.

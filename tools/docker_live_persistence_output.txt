@@ -1,0 +1,147 @@
+=== build ===
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.49kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12.10-slim-bookworm
+#2 DONE 0.7s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 305B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/python:3.12.10-slim-bookworm@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db
+#4 resolve docker.io/library/python:3.12.10-slim-bookworm@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 30.69kB 0.0s done
+#5 DONE 0.0s
+
+#6 [2/4] WORKDIR /app
+#6 CACHED
+
+#7 [3/4] COPY --chown=10001:10001 . .
+#7 DONE 0.2s
+
+#8 [4/4] RUN groupadd --system --gid 10001 gsi     && useradd --system --uid 10001 --gid gsi --home-dir /app --shell /usr/sbin/nologin gsi     && mkdir -p /app/runtime /app/exports/live /app/exports/simulated         /app/data/daily /app/data/simulated/daily     && chown -R gsi:gsi /app/runtime /app/exports /app/data
+#8 0.217 useradd warning: gsi's uid 10001 is greater than SYS_UID_MAX 999
+#8 DONE 0.3s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 1.5s done
+#9 exporting manifest sha256:a02e3c62229a1a0abe54d19de728341fd084f80727222821d070e96bc12da366 done
+#9 exporting config sha256:c27b9c64fda547bd9c21a3909fd9739fe7abf911c38701feb2f53c6a3dbcc8a3 done
+#9 exporting attestation manifest sha256:d5b4fc6ffa1eb42682f9375133597eca201314ce6a232fb218789c950608e7c3 done
+#9 exporting manifest list sha256:2c560b70b4e6e9b797ce6f0c3d27f3a3d2f605047a0c48ccc9237665f5dfac44 done
+#9 naming to docker.io/library/gsi-step0a:0.1.0 done
+#9 unpacking to docker.io/library/gsi-step0a:0.1.0
+#9 unpacking to docker.io/library/gsi-step0a:0.1.0 0.2s done
+#9 DONE 1.8s
+=== create fresh named volumes (no pre-existing data) ===
+=== collect one LIVE cycle from existing approved free Gold-API source ===
+{
+  "row_id": 1,
+  "inserted": true,
+  "completed_at": "2026-12-26T07:01:01.996793Z",
+  "endpoints_ok": 0,
+  "endpoints_total": 8,
+  "rebuild": {
+    "run_id": "d20b319e335a4a099dd08e04f7639d9a",
+    "cycles": 1,
+    "snapshots_written": 2,
+    "outcomes_cleared": 0,
+    "valid_snapshots": 0,
+    "outcomes": {
+      "resolved_now": 0,
+      "pending": 0,
+      "unresolved": 0,
+      "frozen_resolved": 0
+    }
+  },
+  "archive": {
+    "mode": "LIVE",
+    "simulated": false,
+    "synced_at": "2026-12-26T07:01:02.004945Z",
+    "dates": [
+      "2026-12-26"
+    ],
+    "results": [
+      {
+        "archive_date": "2026-12-26",
+        "archive_dir": "/app/data/daily/2026-12-26",
+        "status": "OPEN",
+        "changed": true,
+        "repaired": false,
+        "wrote": true,
+        "record_counts": {
+          "raw_market_data.jsonl": 8,
+          "factor_observations.jsonl": 4,
+          "gsi_snapshots.jsonl": 2,
+          "forward_outcomes.jsonl": 0,
+          "source_health.jsonl": 8
+        },
+        "finalized_utc": null,
+        "created": true,
+        "revision_recorded": false
+      }
+    ],
+    "written": 1,
+    "unchanged": 0,
+    "revisions": 0,
+    "integrity_errors": 0
+  },
+  "archive_error": null
+}
+=== live data volume contents BEFORE recreation ===
+/app/data/daily:
+total 16
+drwxr-xr-x 4 gsi gsi 4096 Dec 26 07:01 .
+drwxr-xr-x 5 gsi gsi 4096 Dec 26 06:59 ..
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 07:01 2026-12-26
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 07:01 _locks
+/app/runtime:
+total 8
+drwxr-xr-x 2 gsi  gsi  4096 Dec 26 06:59 .
+drwxr-xr-x 1 root root 4096 Dec 26 06:59 ..
+=== exact LIVE archive date folder: /app/data/daily/2026-12-26 ===
+archive exists: /app/data/daily/2026-12-26
+=== verify LIVE archive BEFORE recreation (container-side) ===
+/app/data/daily/2026-12-26 (2026-12-26)
+  ok=True lifecycle=OPEN errors=0
+  mode=LIVE app=0.1.0 schema_version=1 records={'factor_observations.jsonl': 4, 'forward_outcomes.jsonl': 0, 'gsi_snapshots.jsonl': 2, 'raw_market_data.jsonl': 8, 'source_health.jsonl': 8}
+  config gsi-free-composite@0.1.0 sha256=d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002
+  config gsi-momentum-baseline@0.1.0 sha256=6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36
+=== LIVE manifest/checksums sha256 BEFORE recreation ===
+e65bb199a201d3cee0ade5f12d0846c25d2f35a9de43ca82bc77f376c4bf53b8  /app/data/daily/2026-12-26/manifest.json
+bb22098e1f61e80b4d07863918f02368aea565e45a77de4c7b129173b28b3657  /app/data/daily/2026-12-26/checksums.sha256
+=== recreate container with same named volumes ===
+=== live data volume contents AFTER recreation ===
+/app/data/daily:
+total 16
+drwxr-xr-x 4 gsi gsi 4096 Dec 26 07:01 .
+drwxr-xr-x 5 gsi gsi 4096 Dec 26 06:59 ..
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 07:01 2026-12-26
+drwxr-xr-x 2 gsi gsi 4096 Dec 26 07:01 _locks
+/app/runtime:
+total 8
+drwxr-xr-x 2 gsi  gsi  4096 Dec 26 06:59 .
+drwxr-xr-x 1 root root 4096 Dec 26 06:59 ..
+=== check same LIVE archive date folder exists AFTER recreation: /app/data/daily/2026-12-26 ===
+archive exists: /app/data/daily/2026-12-26
+=== verify LIVE archive AFTER recreation (container-side) ===
+/app/data/daily/2026-12-26 (2026-12-26)
+  ok=True lifecycle=OPEN errors=0
+  mode=LIVE app=0.1.0 schema_version=1 records={'factor_observations.jsonl': 4, 'forward_outcomes.jsonl': 0, 'gsi_snapshots.jsonl': 2, 'raw_market_data.jsonl': 8, 'source_health.jsonl': 8}
+  config gsi-free-composite@0.1.0 sha256=d3a5e4e385fc9b26da477da54956fa8344417e5382a2df0f5382bc1d2004e002
+  config gsi-momentum-baseline@0.1.0 sha256=6974a4d1081acb60f3e243508cdd40456a2fa3e457e71e5d8803adce9c887a36
+=== LIVE manifest/checksums sha256 AFTER recreation ===
+e65bb199a201d3cee0ade5f12d0846c25d2f35a9de43ca82bc77f376c4bf53b8  /app/data/daily/2026-12-26/manifest.json
+bb22098e1f61e80b4d07863918f02368aea565e45a77de4c7b129173b28b3657  /app/data/daily/2026-12-26/checksums.sha256
+=== compare manifest/checksum content before vs after ===
+IDENTICAL: LIVE manifest.json and checksums.sha256 hashes match before and after recreation
+=== done ===
+--- cleanup ---
