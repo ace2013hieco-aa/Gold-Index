@@ -638,6 +638,13 @@ def aggregate_candles(
             "from_utc": format_utc(_from_epoch_us(range_start_idx * interval_us)),
             "to_utc": format_utc(_from_epoch_us((range_end_idx + 1) * interval_us)),
         }
+    elif gaps:
+        # No observed candles, but reported gap buckets still define the
+        # effective returned span: from the first gap start to the last gap end.
+        range_block = {
+            "from_utc": gaps[0]["start_utc"],
+            "to_utc": gaps[-1]["end_utc"],
+        }
     else:
         range_block = None
 

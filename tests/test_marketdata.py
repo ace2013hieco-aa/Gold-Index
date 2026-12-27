@@ -798,7 +798,6 @@ def test_empty_bounded_window_reports_gap_not_candles() -> None:
     assert series["state"] == "NO_DATA_IN_RANGE"
     assert series["candles"] == []
     assert series["forming_candle"] is None
-    assert series["range"] is None
     assert series["gaps"] == [
         {
             "start_utc": iso(BASE + timedelta(minutes=10)),
@@ -809,6 +808,32 @@ def test_empty_bounded_window_reports_gap_not_candles() -> None:
     ]
     assert series["quality_summary"]["gap_count"] == 1
     assert series["quality_summary"]["missing_buckets"] == 2
+    assert series["range"] == {
+        "from_utc": iso(BASE + timedelta(minutes=10)),
+        "to_utc": iso(BASE + timedelta(minutes=20)),
+    }
+
+
+def test_no_candles_and_no_gaps_keeps_range_null() -> None:
+    # Empty store: no observed candles and no elapsed closed buckets.
+    empty_store = run_series([], timeframe="5m", cutoff=BASE + timedelta(minutes=5))
+    assert empty_store["candles"] == []
+    assert empty_store["forming_candle"] is None
+    assert empty_store["gaps"] == []
+    assert empty_store["range"] is None
+
+    # Bounded window entirely after the cutoff: no candles and no gaps.
+    after_cutoff = run_series(
+        [make_cycle(BASE, price=100.0, row_id=1)],
+        timeframe="5m",
+        cutoff=BASE + timedelta(minutes=5),
+        from_utc=BASE + timedelta(minutes=30),
+        to_utc=BASE + timedelta(minutes=40),
+    )
+    assert after_cutoff["state"] == "NO_DATA_IN_RANGE"
+    assert after_cutoff["candles"] == []
+    assert after_cutoff["gaps"] == []
+    assert after_cutoff["range"] is None
 
 
 def test_rejection_summary_is_scoped_to_requested_window() -> None:
