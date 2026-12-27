@@ -359,10 +359,17 @@ No implementation code, tests, schemas, configs, databases, runtime files, backu
 
 **Baseline:** `5fa6c16ff2cd1d9eed01501fd3d31997955eb71f` (`origin/main`; clean tree).
 
-**Documentation commit (this review):** recorded after commit in the follow-up commit to this report; the follow-up commit also records the push output.
+**Documentation commit (this review):**
 
 ```text
-<pending>
+1dfa3a39bdb114860633a1c6935c060860f960fd
+docs(operations): complete operational review assessment and recommendations
 ```
 
-The final remote tip and clean working-tree status are confirmed in the delivery message.
+```text
+$ git push origin main
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   5fa6c16..1dfa3a3  main -> main
+```
+
+This record commit adds the documentation commit hash and push output above to this report and is pushed immediately after. The final remote tip and clean working-tree status are confirmed in the delivery message.
