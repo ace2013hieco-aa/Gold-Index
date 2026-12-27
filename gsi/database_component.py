@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import APP_NAME, __version__, db
-from .timeutil import format_utc, now_utc
+from .timeutil import format_utc, now_utc, parse_utc
 
 FORMAT_VERSION = "gsi.database-snapshot-component/1.0"
 RECEIPT_FORMAT_VERSION = "gsi.database-component-publication-receipt/1.0"
@@ -32,6 +32,9 @@ SNAPSHOT_FILE = "snapshot.sqlite3"
 COMPONENT_FILE = "component.json"
 CHECKSUM_FILE = "checksums.sha256"
 AUTHORITATIVE_FILES = (SNAPSHOT_FILE, COMPONENT_FILE, CHECKSUM_FILE)
+SYNTHETIC_SOURCE_NAMESPACE = "synthetic-sources"
+SYNTHETIC_SOURCE_MARKER = ".wp1-synthetic-source-namespace"
+SYNTHETIC_SOURCE_MARKER_CONTENT = "GSI WP-1 disposable synthetic/test SQLite source namespace\n"
 NAMESPACE_DURABILITY = "UNPROVEN"
 NAMESPACE_DURABILITY_STATE = "NAMESPACE_DURABILITY_UNPROVEN"
 CONTENT_VALID_STATE = "CONTENT_VALID"
@@ -359,6 +362,59 @@ def _sidecars(path: Path) -> list[Path]:
     return [Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
 
 
+def synthetic_source_namespace(root: Path) -> Path:
+    """Return the dedicated disposable synthetic/test source namespace path.
+
+    WP-1 source eligibility is a controlled filesystem boundary: only a source
+    directly inside ``<root>/synthetic-sources`` whose namespace marker is
+    present may be opened. The marker and directory are isolated from
+    ``runtime/`` and from arbitrary external database paths. This is a bounded
+    path/provenance control, not a claim of general LIVE-database detection.
+    """
+    return Path(root) / SYNTHETIC_SOURCE_NAMESPACE
+
+
+def initialize_synthetic_source_namespace(root: Path) -> Path:
+    """Create/validate the explicit disposable synthetic-source namespace.
+
+    Callers must opt in to this namespace before publication. Publication never
+    auto-creates it, so arbitrary external database locations cannot be
+    accepted merely because they exist.
+    """
+    namespace = synthetic_source_namespace(root)
+    if _is_link(namespace):
+        raise ComponentError("synthetic-source namespace is a symlink; refusing to traverse")
+    if _lexists(namespace):
+        mode = _lstat_mode(namespace)
+        if mode is None or not stat.S_ISDIR(mode):
+            raise ComponentError(f"synthetic-source namespace is not a directory: {namespace}")
+    else:
+        try:
+            namespace.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise ComponentError(f"cannot create synthetic-source namespace: {exc}") from exc
+        if _is_link(namespace):
+            raise ComponentError("synthetic-source namespace is a symlink; refusing to traverse")
+    marker = namespace / SYNTHETIC_SOURCE_MARKER
+    if _is_link(marker):
+        raise ComponentError("synthetic-source namespace marker is a symlink; refusing to read")
+    if _lexists(marker):
+        error = _regular_file_error(marker, "synthetic-source namespace marker", namespace)
+        if error is not None:
+            raise ComponentError(error)
+        try:
+            content = marker.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ComponentError(f"cannot read synthetic-source namespace marker: {exc}") from exc
+        if content != SYNTHETIC_SOURCE_MARKER_CONTENT:
+            raise ComponentError("synthetic-source namespace marker content is invalid")
+    else:
+        _write_flushed(marker, SYNTHETIC_SOURCE_MARKER_CONTENT.encode("utf-8"))
+    return namespace
+
+
 def _source_is_live_path(root: Path, source_path: Path) -> bool:
     """Reject repository runtime/LIVE locations before opening the source file.
 
@@ -381,10 +437,46 @@ def _source_is_live_path(root: Path, source_path: Path) -> bool:
 
 
 def _ensure_source_allowed(root: Path, source_path: Path) -> None:
+    """Enforce the controlled synthetic-source boundary before any SQLite open."""
+    root = Path(root)
+    source_path = Path(source_path)
     if _source_is_live_path(root, source_path):
         raise ComponentError(
             "refusing to snapshot a LIVE database path; WP-1 authorization covers "
             "disposable synthetic databases only"
+        )
+    if _is_link(source_path):
+        raise ComponentError("refusing to open a symlinked source database")
+    namespace = synthetic_source_namespace(root)
+    boundary_message = (
+        "refusing source database outside the approved WP-1 disposable synthetic-source "
+        "namespace"
+    )
+    ns_error = _path_namespace_error(namespace, SYNTHETIC_SOURCE_NAMESPACE)
+    if not _lexists(namespace):
+        raise ComponentError(boundary_message + ": namespace does not exist")
+    if ns_error is not None:
+        raise ComponentError(boundary_message + f": {ns_error}")
+    marker = namespace / SYNTHETIC_SOURCE_MARKER
+    marker_error = _regular_file_error(marker, "synthetic-source namespace marker", namespace)
+    if marker_error is not None:
+        raise ComponentError(boundary_message + f": {marker_error}")
+    try:
+        marker_content = marker.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ComponentError(boundary_message + f": cannot read namespace marker: {exc}") from exc
+    if marker_content != SYNTHETIC_SOURCE_MARKER_CONTENT:
+        raise ComponentError(boundary_message + ": namespace marker content is invalid")
+    try:
+        namespace_real = namespace.resolve(strict=True)
+        source_real = source_path.resolve(strict=False)
+        relative = source_real.relative_to(namespace_real)
+    except (OSError, ValueError) as exc:
+        raise ComponentError(boundary_message) from exc
+    if len(relative.parts) != 1:
+        raise ComponentError(
+            boundary_message
+            + ": source database must be a direct child of the synthetic-source namespace"
         )
 
 
@@ -524,8 +616,26 @@ def verify_snapshot(
     return result
 
 
-def _create_snapshot(source_path: Path, destination: Path) -> tuple[str, str]:
+def _create_snapshot(
+    source_path: Path,
+    destination: Path,
+    *,
+    root: Path | None = None,
+) -> tuple[str, str]:
     source_path = Path(source_path)
+    destination = Path(destination)
+    if root is None:
+        # Destinations created by publication are
+        # <root>/components/database/.staging-*/snapshot.sqlite3.
+        parents = destination.parents
+        if len(parents) > 3:
+            root = parents[3]
+        else:
+            raise ComponentError(
+                "refusing source database: publication root unavailable for synthetic-source boundary"
+            )
+    # Recheck the controlled source boundary before any SQLite connection is opened.
+    _ensure_source_allowed(root, source_path)
     file_error = _regular_file_error(source_path, "source database")
     if file_error is not None:
         raise ComponentError(file_error)
@@ -828,12 +938,19 @@ def _valid_logical_binding(logical_id: Any, digest: Any) -> bool:
     return isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
 
 
-def _existing_logical_bindings(root: Path) -> dict[str, Any]:
+def _existing_logical_bindings(
+    root: Path,
+    *,
+    ignore_active_staging: str | None = None,
+) -> dict[str, Any]:
     """Return an explicit identity-inventory result.
 
     Malformed, unreadable, symlinked or contradictory existing records make the
     inventory incomplete. Callers must fail closed for new publication in that
-    case; this function never modifies or repairs existing evidence.
+    case; this function never modifies or repairs existing evidence. The single
+    ``ignore_active_staging`` name is only used by publication for its own
+    private in-flight staging directory; all other ``.staging-*`` entries are
+    inspected and accounted for.
     """
     root = Path(root)
     paths = component_paths(root)
@@ -863,13 +980,86 @@ def _existing_logical_bindings(root: Path) -> dict[str, Any]:
             errors.append(receipt_ns_error)
 
     components: dict[str, dict[str, Any]] = {}
+    staging_entries: list[dict[str, Any]] = []
+    staging_bindings: list[dict[str, str]] = []
+    staging_errors: list[str] = []
     if comp_safe and _lexists(database_dir):
         try:
             children = sorted(database_dir.iterdir(), key=lambda p: p.name)
         except OSError as exc:
-            errors.append(f"cannot list components/database for identity inventory: {exc}")
+            message = f"cannot list components/database for identity inventory: {exc}"
+            errors.append(message)
+            staging_errors.append(message)
             children = []
         for child in children:
+            if child.name.startswith(".staging-"):
+                if ignore_active_staging is not None and child.name == ignore_active_staging:
+                    continue
+                entry: dict[str, Any] = {
+                    "name": child.name,
+                    "path": str(child),
+                    "state": "STAGING_IDENTITY_UNKNOWN",
+                    "logical_snapshot_id": None,
+                    "snapshot_sha256": None,
+                    "errors": [],
+                }
+                if _is_link(child):
+                    message = (
+                        f"abandoned staging {child.name!r} is a symlink; refusing to follow; "
+                        "identity inventory is incomplete"
+                    )
+                    entry["state"] = "STAGING_SYMLINK_REJECTED"
+                    entry["errors"].append(message)
+                    errors.append(message)
+                    staging_errors.append(message)
+                else:
+                    mode = _lstat_mode(child)
+                    if mode is None or not stat.S_ISDIR(mode):
+                        message = (
+                            f"abandoned staging {child.name!r} is not a regular directory; "
+                            "cannot establish identity; inventory is incomplete"
+                        )
+                        entry["state"] = "STAGING_ENTRY_INVALID"
+                        entry["errors"].append(message)
+                        errors.append(message)
+                        staging_errors.append(message)
+                    else:
+                        verification = verify_component(child)
+                        if not verification["ok"]:
+                            message = (
+                                f"abandoned staging {child.name!r} is malformed, partial or unreadable; "
+                                "cannot establish whether it contains a prior identity binding; "
+                                "inventory is incomplete: " + "; ".join(verification["errors"])
+                            )
+                            entry["state"] = "STAGING_INCOMPLETE_OR_MALFORMED"
+                            entry["errors"].append(message)
+                            errors.append(message)
+                            staging_errors.append(message)
+                        else:
+                            logical_id = verification.get("logical_snapshot_id")
+                            digest = verification.get("snapshot_sha256")
+                            if not _valid_logical_binding(logical_id, digest):
+                                message = (
+                                    f"abandoned staging {child.name!r} has no valid complete logical "
+                                    "identity binding; inventory is incomplete"
+                                )
+                                entry["state"] = "STAGING_BINDING_INVALID"
+                                entry["errors"].append(message)
+                                errors.append(message)
+                                staging_errors.append(message)
+                            else:
+                                binding = {
+                                    "logical_snapshot_id": logical_id,
+                                    "snapshot_sha256": digest,
+                                    "source": f"staging:{child.name}",
+                                }
+                                entry["state"] = "VALID_IDENTITY_RESERVED"
+                                entry["logical_snapshot_id"] = logical_id
+                                entry["snapshot_sha256"] = digest
+                                staging_bindings.append(binding)
+                                bindings.append(binding)
+                staging_entries.append(entry)
+                continue
             if child.name.startswith("."):
                 continue
             if _is_link(child):
@@ -914,22 +1104,30 @@ def _existing_logical_bindings(root: Path) -> dict[str, Any]:
             if child.name.startswith("."):
                 continue
             if not child.name.endswith(".json"):
-                errors.append(
-                    f"unexpected receipt namespace entry {child.name!r}; identity inventory is incomplete"
+                message = (
+                    f"unexpected receipt namespace entry {child.name!r}; "
+                    "identity inventory is incomplete"
                 )
+                errors.append(message)
+                conflicts.append(message)
                 continue
             snapshot_id = child.name[:-5]
             receipt, status, parse_errors = _parse_receipt(child)
             if status == "absent":
-                errors.append(
-                    f"receipt {child.name!r} disappeared during identity inventory; inventory is incomplete"
+                message = (
+                    f"receipt {child.name!r} disappeared during identity inventory; "
+                    "inventory is incomplete"
                 )
+                errors.append(message)
+                conflicts.append(message)
                 continue
             if status != "parsed" or receipt is None:
-                errors.append(
+                message = (
                     f"receipt {child.name!r} is unreadable or malformed; identity inventory is incomplete: "
                     + "; ".join(parse_errors)
                 )
+                errors.append(message)
+                conflicts.append(message)
                 continue
             record_errors = _receipt_semantic_errors(receipt)
             if receipt.get("snapshot_id") != snapshot_id:
@@ -957,9 +1155,12 @@ def _existing_logical_bindings(root: Path) -> dict[str, Any]:
             logical_id = receipt.get("logical_snapshot_id")
             digest = receipt.get("snapshot_sha256")
             if not _valid_logical_binding(logical_id, digest):
-                errors.append(
-                    f"receipt {child.name!r} has no valid complete logical identity binding; inventory incomplete"
+                message = (
+                    f"receipt {child.name!r} has no valid complete logical identity binding; "
+                    "inventory incomplete"
                 )
+                errors.append(message)
+                conflicts.append(message)
                 continue
             bindings.append({
                 "logical_snapshot_id": logical_id,
@@ -979,6 +1180,11 @@ def _existing_logical_bindings(root: Path) -> dict[str, Any]:
             conflicts.append(conflict)
         if conflict not in errors:
             errors.append(conflict)
+    staging_logical_ids = {item["logical_snapshot_id"] for item in staging_bindings}
+    staging_conflicts = [
+        conflict for conflict in hash_conflicts
+        if any(f"logical_snapshot_id {logical_id!r}" in conflict for logical_id in staging_logical_ids)
+    ]
 
     return {
         "complete": not errors,
@@ -986,6 +1192,11 @@ def _existing_logical_bindings(root: Path) -> dict[str, Any]:
         "errors": errors,
         "conflicts": conflicts,
         "namespace_errors": namespace_errors,
+        "staging_entries": staging_entries,
+        "staging_bindings": staging_bindings,
+        "staging_errors": staging_errors,
+        "staging_conflicts": staging_conflicts,
+        "staging_incomplete": bool(staging_errors or staging_conflicts),
     }
 
 
@@ -1063,12 +1274,29 @@ def _checksum_bytes(component_dir: Path) -> bytes:
 
 def _receipt_required_fields() -> tuple[str, ...]:
     return (
-        "format_version", "receipt_id", "snapshot_id", "logical_snapshot_id", "artifact_type",
-        "component_location", "component_json_sha256", "checksums_sha256", "snapshot_sha256",
-        "publication_attempt_id", "publication_operation_result", "publication_evidence_state",
-        "publication_operation", "timestamps", "publisher", "verification_result",
-        "file_data_flush_evidence", "content_valid", "namespace_durability",
+        "format_version", "receipt_id", "receipt_origin", "snapshot_id", "logical_snapshot_id",
+        "artifact_type", "component_location", "component_json_sha256", "checksums_sha256",
+        "snapshot_sha256", "publication_attempt_id", "publication_operation_result",
+        "publication_operation_state", "publication_evidence_state", "publication_operation",
+        "timestamps", "publisher", "verification_result", "file_data_flush_state",
+        "file_data_flush_evidence", "content_valid", "content_state", "namespace_durability",
+        "namespace_durability_state", "namespace_durability_statement",
+        "receipt_directory_durability", "receipt_directory_durability_state",
     )
+
+
+def _valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def _valid_utc_timestamp(value: Any) -> bool:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return False
+    try:
+        parse_utc(value)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _parse_receipt(path: Path) -> tuple[dict[str, Any] | None, str | None, list[str]]:
@@ -1100,8 +1328,12 @@ def _parse_receipt(path: Path) -> tuple[dict[str, Any] | None, str | None, list[
         errors.append("receipt artifact_type invalid")
     if receipt.get("namespace_durability") != NAMESPACE_DURABILITY:
         errors.append("receipt namespace_durability must be UNPROVEN")
-    if receipt.get("namespace_durability_state") not in (None, NAMESPACE_DURABILITY_STATE):
+    if receipt.get("namespace_durability_state") != NAMESPACE_DURABILITY_STATE:
         errors.append("receipt namespace_durability_state must be NAMESPACE_DURABILITY_UNPROVEN")
+    if receipt.get("receipt_directory_durability") != NAMESPACE_DURABILITY:
+        errors.append("receipt receipt_directory_durability must be UNPROVEN")
+    if receipt.get("receipt_directory_durability_state") != NAMESPACE_DURABILITY_STATE:
+        errors.append("receipt receipt_directory_durability_state must be NAMESPACE_DURABILITY_UNPROVEN")
     if _FORBIDDEN_DURABLE_STATE in json.dumps(receipt, sort_keys=True):
         errors.append("receipt must not declare a durable-publication state")
     if receipt.get("publication_operation_result") not in ("SUCCEEDED", "FAILED", "UNKNOWN"):
@@ -1116,30 +1348,191 @@ def _parse_receipt(path: Path) -> tuple[dict[str, Any] | None, str | None, list[
 
 
 def _receipt_semantic_errors(receipt: dict[str, Any]) -> list[str]:
+    """Validate the complete receipt schema independently of any component dir."""
     errors: list[str] = []
-    for field in ("snapshot_id", "logical_snapshot_id"):
-        value = receipt.get(field)
+    if not isinstance(receipt, dict):
+        return ["receipt is not a JSON object"]
+    if receipt.get("format_version") != RECEIPT_FORMAT_VERSION:
+        errors.append("receipt format_version invalid")
+    if receipt.get("artifact_type") != ARTIFACT_TYPE:
+        errors.append("receipt artifact_type invalid")
+    for field in ("receipt_id", "snapshot_id", "logical_snapshot_id"):
         try:
-            _validate_id(value, field)
+            _validate_id(receipt.get(field), field)
         except ValueError:
             errors.append(f"receipt {field} invalid")
+    snapshot_id = receipt.get("snapshot_id")
+    if isinstance(snapshot_id, str) and _ID_RE.match(snapshot_id):
+        expected_location = f"components/database/{snapshot_id}"
+        if receipt.get("component_location") != expected_location:
+            errors.append("receipt component_location does not match canonical component path")
+    else:
+        if not isinstance(receipt.get("component_location"), str) or not receipt.get("component_location"):
+            errors.append("receipt component_location invalid")
+
     for field in ("snapshot_sha256", "component_json_sha256", "checksums_sha256"):
-        value = receipt.get(field)
-        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
-            errors.append(f"receipt {field} is not a valid SHA-256 digest")
+        if not _valid_sha256(receipt.get(field)):
+            errors.append(f"receipt {field} is not a valid lowercase 64-character SHA-256 digest")
+
+    origin = receipt.get("receipt_origin")
+    if origin not in ("PUBLICATION", "RECOVERY_RECREATION"):
+        errors.append("receipt receipt_origin invalid")
     result = receipt.get("publication_operation_result")
     state = receipt.get("publication_evidence_state")
+    if result not in ("SUCCEEDED", "FAILED", "UNKNOWN"):
+        errors.append("receipt publication_operation_result invalid")
+    if state not in (
+        "NO_ATTEMPT_RECORD_SURVIVES", "ATTEMPT_RECORDED_OUTCOME_UNKNOWN", "PUBLICATION_OUTCOME_RECORDED",
+    ):
+        errors.append("receipt publication_evidence_state invalid")
+    if receipt.get("publication_operation_state") != _publication_operation_state(str(result)):
+        errors.append("receipt publication_operation_state does not match result")
     if result in ("SUCCEEDED", "FAILED") and state != "PUBLICATION_OUTCOME_RECORDED":
         errors.append("reported publication result requires PUBLICATION_OUTCOME_RECORDED evidence state")
     if result == "UNKNOWN" and state not in (
         "NO_ATTEMPT_RECORD_SURVIVES", "ATTEMPT_RECORDED_OUTCOME_UNKNOWN",
     ):
         errors.append("unknown publication result contradicts publication evidence state")
+
+    attempt_id = receipt.get("publication_attempt_id")
+    if attempt_id is not None:
+        try:
+            _validate_id(attempt_id, "publication_attempt_id")
+        except ValueError:
+            errors.append("receipt publication_attempt_id invalid")
+    if origin == "RECOVERY_RECREATION":
+        if result != "UNKNOWN":
+            errors.append("recovery recreation receipt must report UNKNOWN publication result")
+        if state != "NO_ATTEMPT_RECORD_SURVIVES":
+            errors.append("recovery recreation receipt requires NO_ATTEMPT_RECORD_SURVIVES evidence state")
+        if attempt_id is not None:
+            errors.append("recovery recreation receipt must not carry a publication attempt ID")
+    elif origin == "PUBLICATION":
+        if result in ("SUCCEEDED", "FAILED"):
+            if not isinstance(attempt_id, str):
+                errors.append("publication outcome receipt requires a publication attempt ID")
+        elif result == "UNKNOWN":
+            if state == "NO_ATTEMPT_RECORD_SURVIVES":
+                if attempt_id is not None:
+                    errors.append("NO_ATTEMPT_RECORD_SURVIVES receipt must not carry a publication attempt ID")
+            elif state == "ATTEMPT_RECORDED_OUTCOME_UNKNOWN":
+                if not isinstance(attempt_id, str):
+                    errors.append("ATTEMPT_RECORDED_OUTCOME_UNKNOWN receipt requires a publication attempt ID")
+
     operation = receipt.get("publication_operation")
+    timestamps = receipt.get("timestamps")
+    recorded_utc = None
+    published_utc = None
+    if not isinstance(timestamps, dict):
+        errors.append("receipt timestamps must be an object")
+    else:
+        recorded_utc = timestamps.get("recorded_utc")
+        published_utc = timestamps.get("published_utc")
+        if "recorded_utc" not in timestamps or not _valid_utc_timestamp(recorded_utc):
+            errors.append("receipt timestamps.recorded_utc is invalid")
+        if origin == "RECOVERY_RECREATION":
+            if "published_utc" not in timestamps or published_utc is not None:
+                errors.append("recovery recreation receipt timestamps.published_utc must be null")
+        elif "published_utc" not in timestamps or not _valid_utc_timestamp(published_utc):
+            errors.append("receipt timestamps.published_utc is invalid")
     if not isinstance(operation, dict):
         errors.append("receipt publication_operation must be an object")
-    elif operation.get("result") != result:
-        errors.append("receipt publication_operation.result does not match publication_operation_result")
+    else:
+        for key in ("type", "result", "completed_utc", "write_through_requested"):
+            if key not in operation:
+                errors.append(f"receipt publication_operation missing field {key}")
+        expected_type = None
+        if origin == "PUBLICATION":
+            expected_type = "same_volume_directory_rename"
+        elif origin == "RECOVERY_RECREATION":
+            expected_type = "no_publication_operation_observed_receipt_recovery"
+        if expected_type is not None and operation.get("type") != expected_type:
+            errors.append("receipt publication_operation.type is inconsistent with receipt_origin")
+        if operation.get("result") != result:
+            errors.append("receipt publication_operation.result does not match publication_operation_result")
+        if operation.get("write_through_requested") is not False:
+            errors.append("receipt publication_operation.write_through_requested must be false")
+        completed_utc = operation.get("completed_utc")
+        if origin == "RECOVERY_RECREATION":
+            if completed_utc is not None:
+                errors.append("recovery recreation receipt publication_operation.completed_utc must be null")
+        elif origin == "PUBLICATION":
+            if not _valid_utc_timestamp(completed_utc):
+                errors.append("receipt publication_operation.completed_utc is invalid")
+            elif _valid_utc_timestamp(published_utc) and completed_utc != published_utc:
+                errors.append("receipt publication_operation.completed_utc does not match timestamps.published_utc")
+
+    publisher = receipt.get("publisher")
+    if not isinstance(publisher, dict):
+        errors.append("receipt publisher must be an object")
+    else:
+        if publisher.get("name") != APP_NAME:
+            errors.append("receipt publisher.name invalid")
+        if not isinstance(publisher.get("version"), str) or not publisher.get("version"):
+            errors.append("receipt publisher.version invalid")
+
+    verification_result = receipt.get("verification_result")
+    if not isinstance(verification_result, dict):
+        errors.append("receipt verification_result must be an object")
+    else:
+        if verification_result.get("result") != CONTENT_VALID_STATE:
+            errors.append("receipt verification_result.result invalid")
+        if verification_result.get("content_valid") is not True:
+            errors.append("receipt verification_result.content_valid must be true")
+        if verification_result.get("snapshot_self_contained") is not True:
+            errors.append("receipt verification_result.snapshot_self_contained must be true")
+        if verification_result.get("sqlite_integrity_check") != ["ok"]:
+            errors.append("receipt verification_result.sqlite_integrity_check invalid")
+        if verification_result.get("sqlite_foreign_key_check") != "ok":
+            errors.append("receipt verification_result.sqlite_foreign_key_check invalid")
+
+    if receipt.get("content_valid") is not True:
+        errors.append("receipt content_valid must be true")
+    if receipt.get("content_state") != CONTENT_VALID_STATE:
+        errors.append("receipt content_state invalid")
+    if receipt.get("file_data_flush_state") != FILE_DATA_FLUSH_STATE:
+        errors.append("receipt file_data_flush_state invalid")
+    evidence = receipt.get("file_data_flush_evidence")
+    if not isinstance(evidence, dict):
+        errors.append("receipt file_data_flush_evidence must be an object")
+    else:
+        if set(evidence) != set(AUTHORITATIVE_FILES):
+            errors.append("receipt file_data_flush_evidence must contain exactly the three authoritative files")
+        expected_hashes = {
+            SNAPSHOT_FILE: receipt.get("snapshot_sha256"),
+            COMPONENT_FILE: receipt.get("component_json_sha256"),
+            CHECKSUM_FILE: receipt.get("checksums_sha256"),
+        }
+        for name in AUTHORITATIVE_FILES:
+            item = evidence.get(name)
+            if not isinstance(item, dict):
+                errors.append(f"receipt file_data_flush_evidence missing object for {name}")
+                continue
+            if item.get("flushed") is not True:
+                errors.append(f"receipt file_data_flush_evidence.flushed must be true for {name}")
+            if not _valid_utc_timestamp(item.get("flushed_utc")):
+                errors.append(f"receipt file_data_flush_evidence.flushed_utc invalid for {name}")
+            if not _valid_sha256(item.get("sha256")):
+                errors.append(f"receipt file_data_flush_evidence.sha256 invalid for {name}")
+            elif item.get("sha256") != expected_hashes.get(name):
+                errors.append(f"receipt file_data_flush_evidence.sha256 does not match top-level hash for {name}")
+            if item.get("mechanism") != FLUSH_MECHANISM:
+                errors.append(f"receipt file_data_flush_evidence.mechanism invalid for {name}")
+
+    if receipt.get("namespace_durability") != NAMESPACE_DURABILITY:
+        errors.append("receipt namespace_durability must be UNPROVEN")
+    if receipt.get("namespace_durability_state") != NAMESPACE_DURABILITY_STATE:
+        errors.append("receipt namespace_durability_state must be NAMESPACE_DURABILITY_UNPROVEN")
+    if receipt.get("receipt_directory_durability") != NAMESPACE_DURABILITY:
+        errors.append("receipt receipt_directory_durability must be UNPROVEN")
+    if receipt.get("receipt_directory_durability_state") != NAMESPACE_DURABILITY_STATE:
+        errors.append("receipt receipt_directory_durability_state must be NAMESPACE_DURABILITY_UNPROVEN")
+    if not isinstance(receipt.get("namespace_durability_statement"), str) or not receipt.get(
+        "namespace_durability_statement"
+    ):
+        errors.append("receipt namespace_durability_statement invalid")
+    if _FORBIDDEN_DURABLE_STATE in json.dumps(receipt, sort_keys=True):
+        errors.append("receipt must not declare a durable-publication state")
     return errors
 
 
@@ -1397,13 +1790,13 @@ def publish_database_component(
         staging_owned = True
         try:
             snapshot_path = staging / SNAPSHOT_FILE
-            started_utc, completed_utc = _create_snapshot(source_db, snapshot_path)
+            started_utc, completed_utc = _create_snapshot(source_db, snapshot_path, root=root)
             verification = verify_snapshot(snapshot_path)
             if not verification["ok"]:
                 raise ComponentError("snapshot verification failed: " + "; ".join(verification["errors"]))
             snapshot_hash = _sha256_file(snapshot_path)
             snapshot_size = os.lstat(os.fspath(snapshot_path)).st_size
-            inventory = _existing_logical_bindings(root)
+            inventory = _existing_logical_bindings(root, ignore_active_staging=staging.name)
             if not inventory["complete"]:
                 raise ComponentError(
                     "identity inventory became incomplete during capture; refusing publication: "
@@ -1945,6 +2338,21 @@ def startup_scan(root: Path) -> dict[str, Any]:
         for entry in collection:
             if not inventory["complete"]:
                 entry["identity_inventory_incomplete"] = True
+
+    staging_by_name = {
+        item["name"]: item for item in inventory.get("staging_entries", [])
+    }
+    for item in staging:
+        if item.get("classification") != "INCOMPLETE_STAGING":
+            continue
+        info = staging_by_name.get(item["name"])
+        if info is None:
+            continue
+        item["identity_state"] = info["state"]
+        item["identity_errors"] = list(info["errors"])
+        item["logical_snapshot_id"] = info.get("logical_snapshot_id")
+        item["snapshot_sha256"] = info.get("snapshot_sha256")
+        item["identity_reserved"] = info["state"] == "VALID_IDENTITY_RESERVED"
 
     return {
         "components": components,

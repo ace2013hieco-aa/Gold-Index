@@ -40,11 +40,21 @@ def add_cycle(conn: sqlite3.Connection, key: str, *, with_snapshot: bool = True)
 
 
 def make_source(root: Path, name: str = "synthetic-source.sqlite3", rows: int = 1) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / name
+    namespace = dc.initialize_synthetic_source_namespace(root)
+    path = namespace / name
     conn = db.connect(path, mode=db.MODE_SIMULATED)
     for i in range(rows):
         add_cycle(conn, f"key-{i}")
+    conn.commit()
+    conn.close()
+    return path
+
+
+def make_unapproved_source(path: Path) -> Path:
+    """Create a disposable synthetic DB outside the approved source namespace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = db.connect(path, mode=db.MODE_SIMULATED)
+    add_cycle(conn, "unapproved-location-fixture")
     conn.commit()
     conn.close()
     return path
@@ -54,7 +64,7 @@ class BaseComponentTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.source = make_source(self.root / "work")
+        self.source = make_source(self.root)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -124,7 +134,7 @@ class SnapshotCreationTests(BaseComponentTest):
         self.assertTrue(check["snapshot_verification"]["self_contained"])
 
     def test_wal_source_with_uncheckpointed_rows_is_captured(self) -> None:
-        source = make_source(self.root / "wal-source")
+        source = make_source(self.root, name="wal-source.sqlite3")
         writer = db.connect(source, mode=db.MODE_SIMULATED)
         add_cycle(writer, "wal-uncheckpointed")
         writer.commit()
@@ -140,7 +150,7 @@ class SnapshotCreationTests(BaseComponentTest):
         self.assertEqual(check["metadata"]["database"]["table_row_counts"]["raw_cycles"], 2)
 
     def test_snapshot_while_synthetic_writer_commits(self) -> None:
-        source = make_source(self.root / "concurrent-source")
+        source = make_source(self.root, name="concurrent-source.sqlite3")
         started = threading.Event()
         errors: list[BaseException] = []
 
@@ -203,8 +213,9 @@ class SnapshotCreationTests(BaseComponentTest):
         orphan.mkdir(parents=True)
         sentinel = orphan / "keep.txt"
         sentinel.write_text("keep", encoding="utf-8")
+        missing_source = dc.synthetic_source_namespace(self.root) / "does-not-exist.sqlite3"
         with self.assertRaises(dc.ComponentError):
-            dc.publish_database_component(self.root, self.root / "does-not-exist.sqlite3")
+            dc.publish_database_component(self.root, missing_source)
         staging_entries = list((self.root / "components" / "database").glob(".staging-*"))
         self.assertEqual(staging_entries, [orphan])
         self.assertTrue(sentinel.is_file())
@@ -217,7 +228,7 @@ class SnapshotCreationTests(BaseComponentTest):
         self.assertFalse((self.root / "components" / "database" / "snap-interrupted").exists())
 
     def test_live_named_path_is_rejected_without_publishing(self) -> None:
-        live_named = make_source(self.root / "work", name="live.sqlite3")
+        live_named = make_source(self.root, name="live.sqlite3")
         with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
             with self.assertRaises(dc.ComponentError):
                 dc.publish_database_component(self.root, live_named, snapshot_id="snap-live")
@@ -464,7 +475,7 @@ class StagingAndPublicationTests(BaseComponentTest):
 
     def test_previous_generation_retained_when_new_publication_fails(self) -> None:
         first = self.publish(snapshot_id="snap-prev")
-        bad = self.root / "work" / "broken-source.sqlite3"
+        bad = dc.synthetic_source_namespace(self.root) / "broken-source.sqlite3"
         bad.write_bytes(b"not a sqlite database")
         with self.assertRaises(dc.ComponentError):
             dc.publish_database_component(self.root, bad, snapshot_id="snap-new-fail")
@@ -624,6 +635,297 @@ class ReceiptTests(BaseComponentTest):
         self.assertEqual(receipt["file_data_flush_state"], "FILE_DATA_FLUSH_EVIDENCE_RECORDED")
         self.assertIn("file-data", receipt["namespace_durability_statement"].lower())
         self.assertNotIn(dc._FORBIDDEN_DURABLE_STATE, json.dumps(result))
+
+
+class ReceiptSchemaValidationTests(BaseComponentTest):
+    def fresh_published_root(self, snapshot_id: str) -> tuple[Path, Path, Path, Path]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        source = make_source(root)
+        result = dc.publish_database_component(root, source, snapshot_id=snapshot_id)
+        return root, source, Path(result["receipt_path"]), Path(result["component_path"])
+
+    def assert_invalid_absent_receipt(self, mutator, *, expected_fragment: str | None = None) -> None:
+        root, source, receipt_path, component_path = self.fresh_published_root("snap-invalid-schema")
+        shutil.rmtree(component_path)
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        mutator(receipt)
+        receipt_path.write_bytes(dc._json_bytes(receipt))
+        before = receipt_path.read_bytes()
+        parsed, status, parse_errors = dc._parse_receipt(receipt_path)
+        if parsed is None:
+            self.assertEqual(status, "malformed")
+            if expected_fragment is not None:
+                self.assertTrue(
+                    any(expected_fragment in e for e in parse_errors),
+                    f"{expected_fragment!r} not in {parse_errors}",
+                )
+        else:
+            semantic = dc._receipt_semantic_errors(parsed)
+            self.assertTrue(semantic)
+            if expected_fragment is not None:
+                self.assertTrue(
+                    any(expected_fragment in e for e in semantic),
+                    f"{expected_fragment!r} not in {semantic}",
+                )
+        scan = dc.startup_scan(root)
+        self.assertEqual(receipt_path.read_bytes(), before)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory_errors"])
+        self.assertEqual(scan["missing_expected_generations"], [])
+        entry = next(e for e in scan["absent_generations"] if e["snapshot_id"] == "snap-invalid-schema")
+        self.assertEqual(entry["receipt_status"], entry["state"])
+        self.assertIn(entry["receipt_status"], ("RECEIPT_MALFORMED", "RECEIPT_CONFLICT"))
+        self.assertEqual(entry["generation_visibility"], "NO_VISIBLE_GENERATION")
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                dc.publish_database_component(root, source, snapshot_id="snap-after-invalid-schema")
+        self.assertEqual(receipt_path.read_bytes(), before)
+
+    def test_valid_absent_success_receipt_establishes_expected_generation(self) -> None:
+        root, _source, receipt_path, component_path = self.fresh_published_root("snap-valid-absent")
+        shutil.rmtree(component_path)
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual(dc._receipt_semantic_errors(receipt), [])
+        scan = dc.startup_scan(root)
+        self.assertEqual(len(scan["missing_expected_generations"]), 1)
+        entry = scan["missing_expected_generations"][0]
+        self.assertEqual(entry["snapshot_id"], "snap-valid-absent")
+        self.assertEqual(entry["receipt_status"], "valid")
+        self.assertEqual(entry["generation_visibility"], "MISSING_EXPECTED_GENERATION")
+        self.assertEqual(entry["state"], "MISSING_EXPECTED_GENERATION")
+
+    def test_valid_receipts_pass_visible_and_absent_validation(self) -> None:
+        root, _source, receipt_path, component_path = self.fresh_published_root("snap-valid-visible")
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual(dc._parse_receipt(receipt_path)[1], "parsed")
+        self.assertEqual(dc._receipt_semantic_errors(receipt), [])
+        visible_scan = dc.startup_scan(root)
+        self.assertTrue(visible_scan["identity_inventory_complete"])
+        self.assertEqual(visible_scan["components"][0]["state"], "RESTART_VISIBLE_CONTENT_VALIDATED")
+        shutil.rmtree(component_path)
+        absent_scan = dc.startup_scan(root)
+        self.assertEqual(len(absent_scan["missing_expected_generations"]), 1)
+        self.assertEqual(absent_scan["missing_expected_generations"][0]["receipt_status"], "valid")
+
+    def test_invalid_format_and_artifact_type_rejected(self) -> None:
+        for field, value in (("format_version", "wrong/1.0"), ("artifact_type", "wrong_artifact")):
+            with self.subTest(field=field):
+                def mutate(receipt, field=field, value=value):
+                    receipt[field] = value
+                self.assert_invalid_absent_receipt(mutate, expected_fragment=field)
+
+    def test_invalid_component_and_checksums_hashes_rejected(self) -> None:
+        for field in ("component_json_sha256", "checksums_sha256", "snapshot_sha256"):
+            for value in ("not-a-hash", "A" * 64, "0" * 63):
+                with self.subTest(field=field, value=value):
+                    def mutate(receipt, field=field, value=value):
+                        receipt[field] = value
+                    self.assert_invalid_absent_receipt(mutate, expected_fragment=field)
+
+    def test_invalid_component_location_rejected(self) -> None:
+        for location in ("components/database/other-snapshot", "../outside", ""):
+            with self.subTest(location=location):
+                def mutate(receipt, location=location):
+                    receipt["component_location"] = location
+                self.assert_invalid_absent_receipt(mutate, expected_fragment="component_location")
+
+    def test_missing_or_incomplete_file_data_flush_evidence_rejected(self) -> None:
+        with self.subTest(case="missing_top_level"):
+            self.assert_invalid_absent_receipt(
+                lambda r: r.pop("file_data_flush_evidence"),
+                expected_fragment="missing field file_data_flush_evidence",
+            )
+        with self.subTest(case="empty_evidence"):
+            self.assert_invalid_absent_receipt(
+                lambda r: r.__setitem__("file_data_flush_evidence", {}),
+                expected_fragment="exactly the three authoritative files",
+            )
+        with self.subTest(case="missing_file_entry"):
+            self.assert_invalid_absent_receipt(
+                lambda r: r["file_data_flush_evidence"].pop(dc.CHECKSUM_FILE),
+                expected_fragment="exactly the three authoritative files",
+            )
+        with self.subTest(case="flushed_false"):
+            def mutate(receipt):
+                receipt["file_data_flush_evidence"][dc.SNAPSHOT_FILE]["flushed"] = False
+            self.assert_invalid_absent_receipt(mutate, expected_fragment="flushed must be true")
+        with self.subTest(case="bad_flush_timestamp"):
+            def mutate_ts(receipt):
+                receipt["file_data_flush_evidence"][dc.SNAPSHOT_FILE]["flushed_utc"] = "not-a-timestamp"
+            self.assert_invalid_absent_receipt(mutate_ts, expected_fragment="flushed_utc invalid")
+        with self.subTest(case="unknown_mechanism"):
+            def mutate_mech(receipt):
+                receipt["file_data_flush_evidence"][dc.SNAPSHOT_FILE]["mechanism"] = "unvalidated mechanism"
+            self.assert_invalid_absent_receipt(mutate_mech, expected_fragment="mechanism invalid")
+        with self.subTest(case="missing_flush_state"):
+            self.assert_invalid_absent_receipt(
+                lambda r: r.pop("file_data_flush_state"),
+                expected_fragment="missing field file_data_flush_state",
+            )
+
+    def test_file_flush_hash_mismatch_with_top_level_hash_rejected(self) -> None:
+        def mutate(receipt):
+            receipt["file_data_flush_evidence"][dc.SNAPSHOT_FILE]["sha256"] = "0" * 64
+        self.assert_invalid_absent_receipt(mutate, expected_fragment="does not match top-level hash")
+
+    def test_content_valid_and_verification_result_consistency_rejected(self) -> None:
+        cases = [
+            ("content_valid_false", lambda r: r.__setitem__("content_valid", False), "content_valid must be true"),
+            ("content_state_bad", lambda r: r.__setitem__("content_state", "CONTENT_INVALID"), "content_state"),
+            (
+                "verification_result_bad",
+                lambda r: r["verification_result"].__setitem__("result", "CONTENT_INVALID"),
+                "verification_result.result",
+            ),
+            (
+                "verification_content_valid_false",
+                lambda r: r["verification_result"].__setitem__("content_valid", False),
+                "verification_result.content_valid",
+            ),
+            (
+                "verification_not_self_contained",
+                lambda r: r["verification_result"].__setitem__("snapshot_self_contained", False),
+                "snapshot_self_contained",
+            ),
+            (
+                "verification_integrity_bad",
+                lambda r: r["verification_result"].__setitem__("sqlite_integrity_check", ["corrupt"]),
+                "sqlite_integrity_check",
+            ),
+            (
+                "verification_fk_bad",
+                lambda r: r["verification_result"].__setitem__("sqlite_foreign_key_check", "violation"),
+                "sqlite_foreign_key_check",
+            ),
+        ]
+        for name, mutate, fragment in cases:
+            with self.subTest(case=name):
+                self.assert_invalid_absent_receipt(mutate, expected_fragment=fragment)
+
+    def test_invalid_ids_timestamps_and_publisher_rejected(self) -> None:
+        cases = [
+            ("receipt_id", lambda r: r.__setitem__("receipt_id", "../bad"), "receipt_id invalid"),
+            ("logical_id", lambda r: r.__setitem__("logical_snapshot_id", "bad logical id"), "logical_snapshot_id invalid"),
+            ("snapshot_id", lambda r: r.__setitem__("snapshot_id", "bad/snapshot"), "snapshot_id invalid"),
+            (
+                "recorded_timestamp",
+                lambda r: r["timestamps"].__setitem__("recorded_utc", "not-a-timestamp"),
+                "recorded_utc",
+            ),
+            (
+                "published_timestamp",
+                lambda r: r["timestamps"].__setitem__("published_utc", "not-a-timestamp"),
+                "published_utc",
+            ),
+            ("publisher_name", lambda r: r["publisher"].__setitem__("name", "Other"), "publisher.name"),
+            ("publisher_version", lambda r: r["publisher"].__setitem__("version", ""), "publisher.version"),
+            ("publisher_type", lambda r: r.__setitem__("publisher", "not-an-object"), "publisher must be an object"),
+        ]
+        for name, mutate, fragment in cases:
+            with self.subTest(case=name):
+                self.assert_invalid_absent_receipt(mutate, expected_fragment=fragment)
+
+    def test_attempt_origin_evidence_and_operation_consistency_rejected(self) -> None:
+        def different_completed_timestamp(receipt):
+            published = receipt["timestamps"]["published_utc"]
+            replacement = "1Z" if not published.endswith("1Z") else "2Z"
+            receipt["publication_operation"]["completed_utc"] = published[:-2] + replacement
+
+        cases = [
+            (
+                "success_without_attempt",
+                lambda r: r.__setitem__("publication_attempt_id", None),
+                "requires a publication attempt ID",
+            ),
+            (
+                "success_wrong_evidence",
+                lambda r: r.__setitem__("publication_evidence_state", "ATTEMPT_RECORDED_OUTCOME_UNKNOWN"),
+                "requires PUBLICATION_OUTCOME_RECORDED",
+            ),
+            (
+                "no_attempt_with_attempt_id",
+                lambda r: (
+                    r.__setitem__("publication_operation_result", "UNKNOWN"),
+                    r.__setitem__("publication_operation_state", "PUBLICATION_OPERATION_OUTCOME_UNKNOWN"),
+                    r.__setitem__("publication_evidence_state", "NO_ATTEMPT_RECORD_SURVIVES"),
+                    r["publication_operation"].__setitem__("result", "UNKNOWN"),
+                ),
+                "must not carry a publication attempt ID",
+            ),
+            (
+                "recovery_with_success_result",
+                lambda r: (
+                    r.__setitem__("receipt_origin", "RECOVERY_RECREATION"),
+                    r.__setitem__("publication_attempt_id", None),
+                ),
+                "recovery recreation receipt must report UNKNOWN",
+            ),
+            (
+                "wrong_operation_type",
+                lambda r: r["publication_operation"].__setitem__("type", "copy"),
+                "publication_operation.type",
+            ),
+            (
+                "operation_result_mismatch",
+                lambda r: r["publication_operation"].__setitem__("result", "FAILED"),
+                "publication_operation.result does not match",
+            ),
+            (
+                "write_through_requested",
+                lambda r: r["publication_operation"].__setitem__("write_through_requested", True),
+                "write_through_requested must be false",
+            ),
+            (
+                "completed_timestamp_mismatch",
+                different_completed_timestamp,
+                "does not match timestamps.published_utc",
+            ),
+            (
+                "operation_state_mismatch",
+                lambda r: r.__setitem__(
+                    "publication_operation_state", "PUBLICATION_OPERATION_REPORTED_FAILED"
+                ),
+                "publication_operation_state does not match result",
+            ),
+        ]
+        for name, mutate, fragment in cases:
+            with self.subTest(case=name):
+                self.assert_invalid_absent_receipt(mutate, expected_fragment=fragment)
+
+    def test_namespace_or_receipt_directory_durability_confirmed_rejected(self) -> None:
+        cases = [
+            ("namespace_confirmed", lambda r: r.__setitem__("namespace_durability", "CONFIRMED"), "namespace_durability must be UNPROVEN"),
+            (
+                "namespace_published_durable",
+                lambda r: r.__setitem__("namespace_durability", dc._FORBIDDEN_DURABLE_STATE),
+                "namespace_durability must be UNPROVEN",
+            ),
+            (
+                "namespace_state_confirmed",
+                lambda r: r.__setitem__("namespace_durability_state", "NAMESPACE_DURABILITY_CONFIRMED"),
+                "namespace_durability_state",
+            ),
+            (
+                "receipt_dir_confirmed",
+                lambda r: r.__setitem__("receipt_directory_durability", "CONFIRMED"),
+                "receipt_directory_durability must be UNPROVEN",
+            ),
+            (
+                "receipt_dir_state_confirmed",
+                lambda r: r.__setitem__("receipt_directory_durability_state", "CONFIRMED"),
+                "receipt_directory_durability_state",
+            ),
+            (
+                "namespace_statement_missing",
+                lambda r: r.__setitem__("namespace_durability_statement", ""),
+                "namespace_durability_statement invalid",
+            ),
+        ]
+        for name, mutate, fragment in cases:
+            with self.subTest(case=name):
+                self.assert_invalid_absent_receipt(mutate, expected_fragment=fragment)
 
 
 class RecoveryTests(BaseComponentTest):
@@ -1086,20 +1388,210 @@ class IdentityInventoryTests(BaseComponentTest):
         self.assertEqual(len(scan["components"]), 2)
 
 
+class StagingIdentityTests(BaseComponentTest):
+    def make_seed_component(self, name: str, *, logical_id: str | None = None, rows: int = 1) -> Path:
+        seed_root = self.root / name
+        seed_source = make_source(seed_root, name=f"{name}.sqlite3", rows=rows)
+        result = dc.publish_database_component(
+            seed_root,
+            seed_source,
+            snapshot_id=f"snap-{name}",
+            logical_snapshot_id=logical_id,
+        )
+        return Path(result["component_path"])
+
+    def stage_copy(self, component: Path, name: str) -> Path:
+        staging = self.root / "components" / "database" / name
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(component, staging)
+        return staging
+
+    def snapshot_tree_bytes(self, directory: Path) -> dict[str, bytes]:
+        return {
+            p.relative_to(directory).as_posix(): p.read_bytes()
+            for p in directory.rglob("*")
+            if p.is_file()
+        }
+
+    def test_abandoned_valid_staging_reserves_logical_id_and_blocks_reuse(self) -> None:
+        seed = self.make_seed_component("seed-valid", logical_id="logical-staging-reserved")
+        staging = self.stage_copy(seed, ".staging-snap-seed-valid-abandoned")
+        before = self.snapshot_tree_bytes(staging)
+        scan_before = dc.startup_scan(self.root)
+        self.assertTrue(scan_before["identity_inventory_complete"])
+        inventory = scan_before["identity_inventory"]
+        self.assertEqual(inventory["staging_errors"], [])
+        self.assertTrue(inventory["staging_bindings"])
+        self.assertEqual(
+            inventory["staging_bindings"][0]["logical_snapshot_id"],
+            "logical-staging-reserved",
+        )
+        self.assertTrue(scan_before["abandoned_staging"])
+        staging_item = next(
+            item for item in scan_before["abandoned_staging"] if item["name"] == staging.name
+        )
+        self.assertEqual(staging_item["classification"], "INCOMPLETE_STAGING")
+        self.assertFalse(staging_item["accepted_as_backup"])
+        self.assertEqual(staging_item["identity_state"], "VALID_IDENTITY_RESERVED")
+        self.assertTrue(staging_item["identity_reserved"])
+
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")) as capture, \
+                mock.patch.object(dc, "_atomic_move_no_replace", side_effect=AssertionError("move invoked")) as move:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                self.publish(
+                    snapshot_id="snap-new-after-staged",
+                    logical_snapshot_id="logical-staging-reserved",
+                )
+        self.assertIn("already exists in identity inventory", str(ctx.exception))
+        self.assertIn("staging:", str(ctx.exception))
+        capture.assert_not_called()
+        move.assert_not_called()
+        self.assertEqual(self.snapshot_tree_bytes(staging), before)
+        self.assertTrue(staging.is_dir())
+        scan_after = dc.startup_scan(self.root)
+        self.assertEqual(self.snapshot_tree_bytes(staging), before)
+        self.assertEqual(scan_after["identity_inventory"]["staging_bindings"], inventory["staging_bindings"])
+
+    def test_staging_logical_id_bound_to_other_hash_is_identity_conflict(self) -> None:
+        first = self.publish(snapshot_id="snap-visible-hash", logical_snapshot_id="logical-staged-conflict")
+        seed = self.make_seed_component(
+            "seed-other-hash", logical_id="logical-staged-conflict", rows=3
+        )
+        staging = self.stage_copy(seed, ".staging-snap-seed-other-hash")
+        before = self.snapshot_tree_bytes(staging)
+        scan = dc.startup_scan(self.root)
+        inventory = scan["identity_inventory"]
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(inventory["staging_conflicts"])
+        self.assertTrue(inventory["conflicts"])
+        self.assertTrue(inventory["staging_incomplete"])
+        self.assertTrue(
+            any("multiple snapshot hashes" in c for c in inventory["staging_conflicts"])
+        )
+        self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-staging-conflict")
+        self.assertEqual(self.snapshot_tree_bytes(staging), before)
+
+    def test_malformed_and_partial_staging_blocks_publication(self) -> None:
+        database_dir = self.root / "components" / "database"
+        malformed = database_dir / ".staging-malformed"
+        malformed.mkdir(parents=True)
+        (malformed / dc.COMPONENT_FILE).write_bytes(b"{not json")
+        partial = database_dir / ".staging-partial"
+        partial.mkdir(parents=True)
+        (partial / dc.COMPONENT_FILE).write_text("{}", encoding="utf-8")
+        malformed_before = self.snapshot_tree_bytes(malformed)
+        partial_before = self.snapshot_tree_bytes(partial)
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")) as capture:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                self.publish(snapshot_id="snap-after-broken-staging")
+        self.assertIn("identity inventory is incomplete", str(ctx.exception))
+        self.assertIn("staging", str(ctx.exception))
+        capture.assert_not_called()
+        self.assertEqual(self.snapshot_tree_bytes(malformed), malformed_before)
+        self.assertEqual(self.snapshot_tree_bytes(partial), partial_before)
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertTrue(inventory["staging_incomplete"])
+        self.assertTrue(inventory["staging_errors"])
+        self.assertEqual(len(inventory["staging_entries"]), 2)
+        self.assertTrue(all(e["state"] != "VALID_IDENTITY_RESERVED" for e in inventory["staging_entries"]))
+        reported = {item["name"] for item in scan["abandoned_staging"]}
+        self.assertEqual(reported, {".staging-malformed", ".staging-partial"})
+        self.assertEqual(self.snapshot_tree_bytes(malformed), malformed_before)
+        self.assertEqual(self.snapshot_tree_bytes(partial), partial_before)
+
+    def test_symlinked_staging_is_not_followed_and_marks_inventory_incomplete(self) -> None:
+        outside = self.root / "outside-staging-target"
+        outside.mkdir(parents=True)
+        sentinel = outside / "sentinel.txt"
+        sentinel.write_text("unchanged", encoding="utf-8")
+        staging_link = self.root / "components" / "database" / ".staging-symlink"
+        self.make_symlink(outside, staging_link, target_is_directory=True)
+        with mock.patch.object(dc, "verify_component", side_effect=AssertionError("followed staging link")):
+            with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+                with self.assertRaises(dc.ComponentError):
+                    self.publish(snapshot_id="snap-after-staging-symlink")
+        with mock.patch.object(dc, "verify_component", side_effect=AssertionError("followed staging link")):
+            scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory"]["staging_incomplete"])
+        entry = scan["identity_inventory"]["staging_entries"][0]
+        self.assertEqual(entry["state"], "STAGING_SYMLINK_REJECTED")
+        staging_item = next(i for i in scan["abandoned_staging"] if i["name"] == staging_link.name)
+        self.assertTrue(staging_item["is_symlink"])
+        self.assertEqual(staging_item["identity_state"], "STAGING_SYMLINK_REJECTED")
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "unchanged")
+        self.assertTrue(dc._is_link(staging_link))
+
+    def test_normal_publication_without_abandoned_staging_succeeds(self) -> None:
+        result = self.publish(snapshot_id="snap-no-abandoned-staging")
+        self.assertTrue(result["content_valid"])
+        scan = dc.startup_scan(self.root)
+        self.assertTrue(scan["identity_inventory_complete"])
+        self.assertFalse(scan["identity_inventory"]["staging_incomplete"])
+        self.assertEqual(scan["identity_inventory"]["staging_entries"], [])
+        self.assertEqual(scan["abandoned_staging"], [])
+
+
 class SourceEligibilityTests(BaseComponentTest):
     def assert_rejected_before_backup(self, source: Path, snapshot_id: str, expected_message: str) -> None:
         final = self.root / "components" / "database" / snapshot_id
-        with mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup:
+        real_connect = sqlite3.connect
+
+        def connect_spy(*args, **kwargs):
+            return real_connect(*args, **kwargs)
+
+        with mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup, \
+                mock.patch.object(dc.sqlite3, "connect", side_effect=connect_spy) as connect:
             with self.assertRaises(dc.ComponentError) as ctx:
                 dc.publish_database_component(self.root, source, snapshot_id=snapshot_id)
         self.assertIn(expected_message, str(ctx.exception))
         backup.assert_not_called()
+        # The approved source may be opened read-only to inspect meta.mode, but
+        # no destination snapshot connection may be attempted.
+        self.assertTrue(connect.called)
+        connected_paths = [str(call.args[0]) for call in connect.call_args_list]
+        self.assertTrue(any(dc.SNAPSHOT_FILE not in path for path in connected_paths))
+        self.assertFalse(any(dc.SNAPSHOT_FILE in path for path in connected_paths))
         self.assertFalse(final.exists())
         self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
         self.assertFalse(list(self.root.rglob("snapshot.sqlite3")))
 
+    def assert_rejected_before_any_sqlite_open(
+        self,
+        source: Path,
+        snapshot_id: str,
+        expected_message: str,
+    ) -> None:
+        final = self.root / "components" / "database" / snapshot_id
+        before = source.read_bytes() if source.is_file() else None
+        with mock.patch.object(dc.sqlite3, "connect", side_effect=AssertionError("sqlite connect invoked")) as connect, \
+                mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                dc.publish_database_component(self.root, source, snapshot_id=snapshot_id)
+        self.assertIn(expected_message, str(ctx.exception))
+        connect.assert_not_called()
+        backup.assert_not_called()
+        self.assertFalse(final.exists())
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+        self.assertFalse(list(self.root.rglob("snapshot.sqlite3")))
+        if before is not None:
+            self.assertEqual(source.read_bytes(), before)
+
+    def test_approved_synthetic_source_namespace_fixture_succeeds(self) -> None:
+        namespace = dc.synthetic_source_namespace(self.root)
+        self.assertEqual(self.source.parent, namespace)
+        self.assertTrue(dc._is_link(self.source) is False)
+        result = self.publish(snapshot_id="snap-approved-synthetic")
+        self.assertTrue(result["content_valid"])
+        self.assertEqual(result["generation_visibility"], "GENERATION_VISIBLE")
+
     def test_synthetic_live_labelled_alternate_filename_rejected_before_backup(self) -> None:
-        source = self.root / "work" / "alternate-live-labelled.sqlite3"
+        source = dc.synthetic_source_namespace(self.root) / "alternate-live-labelled.sqlite3"
         conn = db.connect(source, mode=db.MODE_LIVE)
         add_cycle(conn, "synthetic-live-label-rejection-only")
         conn.commit()
@@ -1111,8 +1603,40 @@ class SourceEligibilityTests(BaseComponentTest):
         self.assertFalse(verification["ok"])
         self.assertTrue(any("not SIMULATED" in e for e in verification["errors"]))
 
+    def test_arbitrary_external_database_rejected_before_sqlite_open(self) -> None:
+        source = make_unapproved_source(self.root / "external" / "arbitrary-name.sqlite3")
+        self.assert_rejected_before_any_sqlite_open(
+            source, "snap-external-arbitrary", "outside the approved WP-1 disposable synthetic-source namespace"
+        )
+
+    def test_unapproved_runtime_location_rejected_before_sqlite_open(self) -> None:
+        source = make_unapproved_source(self.root / "runtime" / "not-the-live-name.sqlite3")
+        self.assert_rejected_before_any_sqlite_open(
+            source, "snap-runtime-unapproved", "outside the approved WP-1 disposable synthetic-source namespace"
+        )
+        repo_shape = self.root / "repo-runtime" / "runtime" / "custom.sqlite3"
+        repo_shape.parent.mkdir(parents=True, exist_ok=True)
+        self.assert_rejected_before_any_sqlite_open(
+            repo_shape, "snap-runtime-custom-missing", "outside the approved WP-1 disposable synthetic-source namespace"
+        )
+
+    def test_unmarked_synthetic_namespace_rejected_before_sqlite_open(self) -> None:
+        namespace = self.root / "unmarked-root" / dc.SYNTHETIC_SOURCE_NAMESPACE
+        source = make_unapproved_source(namespace / "synthetic-looking.sqlite3")
+        with mock.patch.object(dc.sqlite3, "connect", side_effect=AssertionError("sqlite connect invoked")) as connect, \
+                mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                dc.publish_database_component(
+                    self.root / "unmarked-root", source, snapshot_id="snap-unmarked-namespace"
+                )
+        self.assertIn("outside the approved WP-1 disposable synthetic-source namespace", str(ctx.exception))
+        connect.assert_not_called()
+        backup.assert_not_called()
+        self.assertFalse((self.root / "unmarked-root" / "components").exists())
+        self.assertTrue(source.is_file())
+
     def test_missing_mode_rejected_before_backup(self) -> None:
-        source = make_source(self.root / "work", name="missing-mode.sqlite3")
+        source = make_source(self.root, name="missing-mode.sqlite3")
         conn = sqlite3.connect(source)
         conn.execute("DELETE FROM meta WHERE key = 'mode'")
         conn.commit()
@@ -1122,7 +1646,7 @@ class SourceEligibilityTests(BaseComponentTest):
     def test_invalid_modes_rejected_before_backup(self) -> None:
         for index, invalid in enumerate(("UNKNOWN", "SIMULATED ", "simulated", "")):
             with self.subTest(mode=invalid):
-                source = make_source(self.root / "work", name=f"invalid-mode-{index}.sqlite3")
+                source = make_source(self.root, name=f"invalid-mode-{index}.sqlite3")
                 conn = sqlite3.connect(source)
                 conn.execute("UPDATE meta SET value = ? WHERE key = 'mode'", (invalid,))
                 conn.commit()
@@ -1134,7 +1658,7 @@ class SourceEligibilityTests(BaseComponentTest):
                 )
 
     def test_malformed_source_metadata_rejected_before_backup(self) -> None:
-        source = make_source(self.root / "work", name="no-meta-table.sqlite3")
+        source = make_source(self.root, name="no-meta-table.sqlite3")
         conn = sqlite3.connect(source)
         conn.execute("DROP TABLE meta")
         conn.commit()
