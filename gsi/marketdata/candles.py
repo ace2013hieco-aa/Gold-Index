@@ -428,11 +428,13 @@ def aggregate_candles(
     slot_us = cadence_seconds * 1_000_000
     cutoff_us = _epoch_us(cutoff_dt)
     cutoff_idx = cutoff_us // interval_us
-    # An exactly-aligned cutoff has zero elapsed time in the next bucket, so an
-    # empty new bucket is not reported as a missing bucket.
-    elapsed_idx = (cutoff_us - 1) // interval_us if cutoff_us > 0 else cutoff_idx
+    # A bucket is closed only when its end is at or before the cutoff. The
+    # bucket that contains a non-aligned cutoff is still forming and is never
+    # reported as a missing whole bucket.
+    last_closed_idx = cutoff_idx - 1
     from_us = _epoch_us(from_dt) if from_dt is not None else None
     to_us = _epoch_us(to_dt) if to_dt is not None else None
+    requested_start_idx = -(-from_us // interval_us) if from_us is not None else None
 
     buckets: dict[int, list[dict[str, Any]]] = {}
     for obs in observations:
@@ -446,12 +448,15 @@ def aggregate_candles(
 
     bucket_rejections: dict[int, dict[str, int]] = {}
     window_rejections = 0
+    window_rejection_reasons: dict[str, int] = {code: 0 for code in REJECTION_REASONS}
     unplaceable_rejections = 0
+    unplaceable_rejection_reasons: dict[str, int] = {}
     for rej in rejections:
         completed = rej.get("completed_at")
         reason = str(rej.get("reason"))
         if not isinstance(completed, datetime):
             unplaceable_rejections += 1
+            unplaceable_rejection_reasons[reason] = unplaceable_rejection_reasons.get(reason, 0) + 1
             continue
         completed_us = _epoch_us(require_aware_utc(completed, field="rejection completed_at"))
         if completed_us > cutoff_us:
@@ -473,6 +478,7 @@ def aggregate_candles(
         if to_us is not None and bucket_start_us >= to_us:
             continue
         window_rejections += 1
+        window_rejection_reasons[reason] = window_rejection_reasons.get(reason, 0) + 1
 
     observed_keys = sorted(buckets)
     candidate_keys = [
@@ -483,7 +489,6 @@ def aggregate_candles(
     total_in_range = len(candidate_keys)
     truncated = total_in_range > limit
     selected_keys = candidate_keys[-limit:] if truncated else candidate_keys
-    selected_set = set(selected_keys)
 
     def _build_candle(key: int) -> dict[str, Any]:
         bucket_start_us = key * interval_us
@@ -574,43 +579,64 @@ def aggregate_candles(
         else:
             candles.append(candle)
 
-    if to_us is not None:
-        last_allowed_idx = min(elapsed_idx, (to_us - 1) // interval_us)
+    # Gaps list missing buckets only inside the effective span: the requested
+    # `from` boundary (unless `limit` truncation removes earlier buckets), or
+    # the first observed bucket when `from` is absent. The span ends at the last
+    # closed bucket allowed by the cutoff and `to`; a bucket that is still
+    # forming at the cutoff is never reported as a missing whole bucket.
+    if truncated:
+        gap_span_start_idx = selected_keys[0] if selected_keys else None
+    elif requested_start_idx is not None:
+        gap_span_start_idx = requested_start_idx
+    elif selected_keys:
+        gap_span_start_idx = selected_keys[0]
     else:
-        last_allowed_idx = elapsed_idx
+        gap_span_start_idx = None
+    gap_span_end_idx = last_closed_idx
+    if to_us is not None:
+        gap_span_end_idx = min(gap_span_end_idx, (to_us - 1) // interval_us)
 
+    observed_set = set(candidate_keys)
+    missing_indices: list[int] = []
+    if gap_span_start_idx is not None and gap_span_end_idx >= gap_span_start_idx:
+        missing_indices = [
+            k for k in range(gap_span_start_idx, gap_span_end_idx + 1) if k not in observed_set
+        ]
     gaps: list[dict[str, Any]] = []
     largest_gap_seconds = 0.0
-    missing_buckets = 0
+    missing_buckets = len(missing_indices)
+    run_start: int | None = None
+    previous: int | None = None
+    for idx in missing_indices + [None]:
+        if idx is None or (previous is not None and idx != previous + 1):
+            if run_start is not None and previous is not None:
+                gap_start_us = run_start * interval_us
+                gap_end_us = (previous + 1) * interval_us
+                run_len = previous - run_start + 1
+                gaps.append(
+                    {
+                        "start_utc": format_utc(_from_epoch_us(gap_start_us)),
+                        "end_utc": format_utc(_from_epoch_us(gap_end_us)),
+                        "buckets_missing": run_len,
+                        "timeframe": tf,
+                    }
+                )
+                largest_gap_seconds = max(largest_gap_seconds, (gap_end_us - gap_start_us) / 1_000_000.0)
+            run_start = idx
+        if idx is not None and run_start is None:
+            run_start = idx
+        previous = idx
     if selected_keys:
-        first_key = selected_keys[0]
-        span_end_idx = max(last_allowed_idx, selected_keys[-1])
-        missing_indices = [k for k in range(first_key, span_end_idx + 1) if k not in selected_set]
-        missing_buckets = len(missing_indices)
-        run_start: int | None = None
-        previous: int | None = None
-        for idx in missing_indices + [None]:
-            if idx is None or (previous is not None and idx != previous + 1):
-                if run_start is not None and previous is not None:
-                    gap_start_us = run_start * interval_us
-                    gap_end_us = (previous + 1) * interval_us
-                    run_len = previous - run_start + 1
-                    gaps.append(
-                        {
-                            "start_utc": format_utc(_from_epoch_us(gap_start_us)),
-                            "end_utc": format_utc(_from_epoch_us(gap_end_us)),
-                            "buckets_missing": run_len,
-                            "timeframe": tf,
-                        }
-                    )
-                    largest_gap_seconds = max(largest_gap_seconds, (gap_end_us - gap_start_us) / 1_000_000.0)
-                run_start = idx
-            if idx is not None and run_start is None:
-                run_start = idx
-            previous = idx
+        # The returned span covers returned observed buckets (including a
+        # forming candle) and every reported gap bucket. An unobserved forming
+        # bucket at the cutoff is not part of the span.
+        range_end_idx = max(selected_keys[-1], gap_span_end_idx)
+        range_start_idx = (
+            gap_span_start_idx if gap_span_start_idx is not None else selected_keys[0]
+        )
         range_block = {
-            "from_utc": format_utc(_from_epoch_us(selected_keys[0] * interval_us)),
-            "to_utc": format_utc(_from_epoch_us((span_end_idx + 1) * interval_us)),
+            "from_utc": format_utc(_from_epoch_us(range_start_idx * interval_us)),
+            "to_utc": format_utc(_from_epoch_us((range_end_idx + 1) * interval_us)),
         }
     else:
         range_block = None
@@ -620,11 +646,15 @@ def aggregate_candles(
     total_nominal = sum(c["nominal_samples"] for c in all_candles)
     total_occupied = sum(c["occupied_slots"] for c in all_candles)
     max_internal_gap = max((c["quality"]["max_gap_seconds"] for c in all_candles), default=0.0)
+    rejected_samples_by_reason = dict(window_rejection_reasons)
+    if from_us is None and to_us is None:
+        for code, count in unplaceable_rejection_reasons.items():
+            rejected_samples_by_reason[code] = rejected_samples_by_reason.get(code, 0) + count
     quality_summary = {
         "observed_buckets": len(all_candles),
         "missing_buckets": missing_buckets,
         "unique_valid_samples": total_samples,
-        "rejected_samples_by_reason": dict(summary.get("rejection_reasons") or {}),
+        "rejected_samples_by_reason": rejected_samples_by_reason,
         "nominal_slots": total_nominal,
         "occupied_slots": total_occupied,
         "coverage_ratio": _r(total_occupied / total_nominal) if total_nominal else None,
@@ -657,8 +687,6 @@ def aggregate_candles(
         )
     elif state == "NO_DATA_IN_RANGE":
         warnings.append("No stored observations exist in the requested window; no candles were built.")
-    if not selected_keys:
-        quality_summary["gap_count"] = 0
 
     return {
         "state": state,

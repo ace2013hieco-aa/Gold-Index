@@ -705,6 +705,140 @@ def test_from_to_range_and_limit_truncation() -> None:
     assert empty["range"] is None
 
 
+def test_leading_gap_reported_when_from_precedes_first_observation() -> None:
+    cycles = [
+        make_cycle(BASE + timedelta(minutes=15), price=100.0, row_id=1),
+        make_cycle(BASE + timedelta(minutes=25), price=110.0, row_id=2),
+    ]
+    series = run_series(
+        cycles,
+        timeframe="5m",
+        cutoff=BASE + timedelta(minutes=35),
+        from_utc=BASE,
+        to_utc=BASE + timedelta(minutes=30),
+    )
+    assert [c["bucket_start_utc"] for c in series["candles"]] == [
+        iso(BASE + timedelta(minutes=15)),
+        iso(BASE + timedelta(minutes=25)),
+    ]
+    assert series["gaps"] == [
+        {
+            "start_utc": iso(BASE),
+            "end_utc": iso(BASE + timedelta(minutes=15)),
+            "buckets_missing": 3,
+            "timeframe": "5m",
+        },
+        {
+            "start_utc": iso(BASE + timedelta(minutes=20)),
+            "end_utc": iso(BASE + timedelta(minutes=25)),
+            "buckets_missing": 1,
+            "timeframe": "5m",
+        },
+    ]
+    assert series["range"] == {
+        "from_utc": iso(BASE),
+        "to_utc": iso(BASE + timedelta(minutes=30)),
+    }
+    assert series["quality_summary"]["missing_buckets"] == 4
+    assert series["quality_summary"]["gap_count"] == 2
+    assert series["quality_summary"]["largest_gap_seconds"] == 900.0
+
+
+def test_gap_never_includes_forming_cutoff_bucket() -> None:
+    cycles = [make_cycle(BASE, price=100.0, row_id=1)]
+    series = run_series(
+        cycles,
+        timeframe="5m",
+        cutoff=BASE + timedelta(minutes=12),
+        to_utc=BASE + timedelta(minutes=30),
+    )
+    assert series["forming_candle"] is None
+    assert series["gaps"] == [
+        {
+            "start_utc": iso(BASE + timedelta(minutes=5)),
+            "end_utc": iso(BASE + timedelta(minutes=10)),
+            "buckets_missing": 1,
+            "timeframe": "5m",
+        }
+    ]
+    assert series["range"] == {
+        "from_utc": iso(BASE),
+        "to_utc": iso(BASE + timedelta(minutes=10)),
+    }
+    assert series["quality_summary"]["gap_count"] == 1
+    assert series["quality_summary"]["missing_buckets"] == 1
+
+
+def test_gap_does_not_extend_past_aligned_cutoff() -> None:
+    cycles = [make_cycle(BASE, price=100.0, row_id=1)]
+    series = run_series(cycles, timeframe="5m", cutoff=BASE + timedelta(minutes=15))
+    assert series["gaps"] == [
+        {
+            "start_utc": iso(BASE + timedelta(minutes=5)),
+            "end_utc": iso(BASE + timedelta(minutes=15)),
+            "buckets_missing": 2,
+            "timeframe": "5m",
+        }
+    ]
+    assert series["range"] == {
+        "from_utc": iso(BASE),
+        "to_utc": iso(BASE + timedelta(minutes=15)),
+    }
+
+
+def test_empty_bounded_window_reports_gap_not_candles() -> None:
+    cycles = [make_cycle(BASE, price=100.0, row_id=1)]
+    series = run_series(
+        cycles,
+        timeframe="5m",
+        cutoff=BASE + timedelta(minutes=25),
+        from_utc=BASE + timedelta(minutes=10),
+        to_utc=BASE + timedelta(minutes=20),
+    )
+    assert series["state"] == "NO_DATA_IN_RANGE"
+    assert series["candles"] == []
+    assert series["forming_candle"] is None
+    assert series["range"] is None
+    assert series["gaps"] == [
+        {
+            "start_utc": iso(BASE + timedelta(minutes=10)),
+            "end_utc": iso(BASE + timedelta(minutes=20)),
+            "buckets_missing": 2,
+            "timeframe": "5m",
+        }
+    ]
+    assert series["quality_summary"]["gap_count"] == 1
+    assert series["quality_summary"]["missing_buckets"] == 2
+
+
+def test_rejection_summary_is_scoped_to_requested_window() -> None:
+    cycles = [
+        make_cycle(BASE, updated=BASE - timedelta(seconds=300), price=100.0, row_id=1),
+        make_cycle(BASE + timedelta(minutes=5, seconds=5), price=101.0, row_id=2),
+        make_cycle(BASE + timedelta(minutes=5, seconds=10), ok=False, row_id=3),
+        make_cycle(BASE + timedelta(minutes=10, seconds=10), ok=False, row_id=4),
+    ]
+    series = run_series(
+        cycles,
+        timeframe="5m",
+        cutoff=BASE + timedelta(minutes=15),
+        from_utc=BASE + timedelta(minutes=5),
+        to_utc=BASE + timedelta(minutes=10),
+    )
+    assert series["state"] == "AVAILABLE"
+    assert [c["bucket_start_utc"] for c in series["candles"]] == [iso(BASE + timedelta(minutes=5))]
+    reasons = series["quality_summary"]["rejected_samples_by_reason"]
+    assert reasons["endpoint_failed"] == 1
+    assert reasons["stale_source"] == 0
+    # The candle's own bucket-scoped rejection count is unchanged.
+    assert series["candles"][0]["quality"]["endpoint_failure_count"] == 1
+
+    unbounded = run_series(cycles, timeframe="5m", cutoff=BASE + timedelta(minutes=15))
+    all_reasons = unbounded["quality_summary"]["rejected_samples_by_reason"]
+    assert all_reasons["stale_source"] == 1
+    assert all_reasons["endpoint_failed"] == 2
+
+
 def test_invalid_aggregate_parameters_rejected() -> None:
     with pytest.raises(ValueError):
         run_series([], timeframe="5m", cutoff=BASE, limit=0)
@@ -775,9 +909,10 @@ def test_provider_live_store_status_and_candles(tmp_path: Path) -> None:
         "mode_source": "meta.mode",
     }
     assert status["freshness"]["state"] == "LIVE"
-    assert status["freshness"]["age_seconds"] == 30.0
+    assert status["freshness"]["age_seconds"] == 35.0
     assert status["freshness"]["limit_seconds"] == 90.0
     assert status["freshness"]["latest_accepted_observation_utc"] == iso(BASE + timedelta(seconds=90))
+    assert status["freshness"]["latest_accepted_source_time_utc"] == iso(BASE + timedelta(seconds=85))
     assert status["connection"]["state"] == "CONNECTED"
     assert status["connection"]["consecutive_failures"] == 0
     assert status["connection"]["last_error"] is None
@@ -829,20 +964,41 @@ def test_provider_live_store_status_and_candles(tmp_path: Path) -> None:
 
 
 def test_provider_status_stale_freshness_and_boundary(tmp_path: Path) -> None:
+    # The fixture's source timestamp (updatedAt) is BASE - 5 s.
     path = live_store(tmp_path, cycles=[make_cycle(BASE, price=5200.0, row_id=1)])
     provider = GoldApiSnapshotProvider(path, expected_stored_mode="LIVE")
-    fresh = provider.status(BASE + timedelta(seconds=90))
+    fresh = provider.status(BASE + timedelta(seconds=85))
     assert fresh["freshness"]["state"] == "LIVE"
     assert fresh["freshness"]["age_seconds"] == 90.0
+    assert fresh["freshness"]["latest_accepted_source_time_utc"] == iso(BASE - timedelta(seconds=5))
     assert fresh["connection"]["state"] == "CONNECTED"
     stale = provider.status(BASE + timedelta(seconds=120))
     assert stale["freshness"]["state"] == "STALE"
-    assert stale["freshness"]["age_seconds"] == 120.0
+    assert stale["freshness"]["age_seconds"] == 125.0
     assert stale["connection"]["state"] == "STALE"
     assert stale["data_state"] == "AVAILABLE"
     assert any("STALE" in w for w in stale["warnings"])
     series = provider.candles("5m", now=BASE + timedelta(seconds=120))
     assert series["freshness"]["state"] == "STALE"
+
+
+def test_freshness_age_is_measured_from_source_timestamp(tmp_path: Path) -> None:
+    # The poll cycle completed at BASE with an 80 s old source timestamp, so the
+    # observation is admitted. At BASE + 20 s the observation is only 20 s old
+    # but the source data is 100 s old and must be STALE.
+    cycle = make_cycle(BASE, updated=BASE - timedelta(seconds=80), price=5200.0, row_id=1)
+    path = live_store(tmp_path, cycles=[cycle])
+    provider = GoldApiSnapshotProvider(path, expected_stored_mode="LIVE")
+    status = provider.status(BASE + timedelta(seconds=20))
+    assert status["observations"]["accepted_unique"] == 1
+    assert status["freshness"]["state"] == "STALE"
+    assert status["freshness"]["age_seconds"] == 100.0
+    assert status["freshness"]["latest_accepted_observation_utc"] == iso(BASE)
+    assert status["freshness"]["latest_accepted_source_time_utc"] == iso(BASE - timedelta(seconds=80))
+    assert status["connection"]["state"] == "STALE"
+    boundary = provider.status(BASE + timedelta(seconds=10))
+    assert boundary["freshness"]["state"] == "LIVE"
+    assert boundary["freshness"]["age_seconds"] == 90.0
 
 
 def test_provider_empty_store_and_missing_database_unavailable(tmp_path: Path) -> None:

@@ -242,6 +242,7 @@ class GoldApiSnapshotProvider(MarketDataProvider):
         block: dict[str, Any] = {
             "observed_at_utc": format_utc(now),
             "latest_accepted_observation_utc": None,
+            "latest_accepted_source_time_utc": None,
             "age_seconds": None,
             "limit_seconds": _r(self.max_source_age_seconds),
             "state": "UNAVAILABLE",
@@ -249,8 +250,14 @@ class GoldApiSnapshotProvider(MarketDataProvider):
         if not admission or not admission["observations"]:
             return block
         obs = admission["observations"][-1]
-        age = max(0.0, (now - obs["observation_time"]).total_seconds())
+        # Freshness is measured from the provider's own `updatedAt` timestamp
+        # (the source time of the latest accepted observation), not from when
+        # the poll cycle completed. This keeps the same 90-second limit on the
+        # actual age of the data instead of allowing up to 90 s admission lag
+        # plus 90 s freshness lag.
+        age = max(0.0, (now - obs["source_time"]).total_seconds())
         block["latest_accepted_observation_utc"] = format_utc(obs["observation_time"])
+        block["latest_accepted_source_time_utc"] = format_utc(obs["source_time"])
         block["age_seconds"] = _r(age)
         block["state"] = "LIVE" if age <= self.max_source_age_seconds else "STALE"
         return block
@@ -362,8 +369,8 @@ class GoldApiSnapshotProvider(MarketDataProvider):
             }
         if freshness["state"] == "STALE":
             warnings.append(
-                f"Latest accepted observation is older than the {self.max_source_age_seconds:g}-second "
-                "freshness limit; data is STALE."
+                f"Latest accepted observation's source timestamp is older than the "
+                f"{self.max_source_age_seconds:g}-second freshness limit; data is STALE."
             )
         if summary["accepted_unique"] == 0:
             if summary["cycles_considered"] == 0 and summary["rejected_total"] == 0:
