@@ -120,13 +120,14 @@ ca2b94fbf676055429dc8a83dfd69d14110fe6a0  fix(charting): report range from gap b
 **Documentation update commit (this governance update):**
 
 ```text
-<commit-hash-recorded-after-commit>
+ed8cf7c9bd2bd6806a055769bd06923ae9203898
 docs(governance): record owner approval of Step 0A and Charting Phase 1
 ```
 
 ```text
 $ git push origin main
-<push-output-recorded-after-push>
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   7dfd97a..ed8cf7c  main -> main
 ```
 
-The documentation commit follows `7dfd97a` on `main` and is pushed immediately; the final remote tip and working-tree status are recorded in the delivery message.
+This follow-up record commit adds the documentation commit hash and push output above to this report and is pushed immediately after. The final remote tip (expected to contain `ed8cf7c` plus this record commit) and the clean working-tree status are confirmed in the delivery message.
