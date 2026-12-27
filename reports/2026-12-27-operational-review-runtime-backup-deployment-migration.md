@@ -442,12 +442,14 @@ This record commit adds the documentation commit hash and push output above to t
 **Audit correction commit (2026-12-27):**
 
 ```text
-<pending-correction-commit>
+cf96aa9fd4d145d6423068f8867b16ab8c1cb097
+docs(operations): reconcile December 25 archive and correct review details
 ```
 
 ```text
 $ git push origin main
-<pending-push-output>
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   e96e41d..cf96aa9  main -> main
 ```
 
 The correction record commit that fills in the commit hash and push output above is pushed immediately after; the final remote tip and clean working-tree status are confirmed in the delivery message.
