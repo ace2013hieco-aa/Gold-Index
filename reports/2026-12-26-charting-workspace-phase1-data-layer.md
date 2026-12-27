@@ -7,7 +7,7 @@
 **Baseline:** verified local and remote `main` at `41e76d66f85e17b106b1c17ac06ac9680caddbd1` (`origin` = `https://github.com/ace2013hieco-aa/Gold-Index.git`). The local checkout matched `origin/main` at start (`git fetch origin`; clean tree).
 **Implementation commit:** `d739e9f3c8b8d3b69820049864286eb06f383358` — `feat(charting): add Phase 1 read-only market-data layer and candle API`, pushed to `origin/main` (`41e76d6..d739e9f main -> main`).
 **Documentation/report commit:** the follow-up commit on `main` that adds this report and updates the specification, ROADMAP, README and REVIEWER_GUIDE (pushed immediately after the implementation commit; see §9).
-**Audit correction (2026-12-27):** commit `96a7958e7770c7d62fa773e3664ca1866452a53f` corrects three audit defects (gap reporting, range-scoped rejection summary, source-timestamp freshness), pushed to `origin/main` (`76e8a84..96a7958 main -> main`); see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`. This report's affected statements and counts below reflect that correction.
+**Audit correction (2026-12-27):** commit `96a7958e7770c7d62fa773e3664ca1866452a53f` corrects three audit defects (gap reporting, range-scoped rejection summary, source-timestamp freshness), pushed to `origin/main` (`76e8a84..96a7958 main -> main`), and commit `ca2b94fbf676055429dc8a83dfd69d14110fe6a0` corrects the remaining `range` defect (gap extent reported as `range` when no observed candles are returned), pushed to `origin/main` (`69438a7..ca2b94f main -> main`); see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`. This report's affected statements and counts below reflect those corrections.
 
 ---
 
@@ -262,8 +262,8 @@ Example response (abbreviated; synthetic fixture: 4 admitted samples at 00:00:10
 Notes on the contract:
 
 - `candles` contains **closed** buckets only, ascending by `bucket_start_utc`. The current bucket at the cutoff is returned separately as `forming_candle` (or `null` when the cutoff bucket has no observations). A closed bucket with missing nominal slots stays in `candles` with `is_complete: false` and flag `incomplete`; it is never hidden.
-- `gaps` lists contiguous missing closed-bucket runs inside the effective span: start at the requested `from` bucket boundary when `from` is supplied (unless `limit` truncation removes earlier buckets, then the first returned observed bucket), otherwise the first returned observed bucket; end at the last closed bucket allowed by the cutoff and `to`. An unclosed forming bucket is never reported as missing, so `end_utc` never passes the cutoff: `{start_utc, end_utc, buckets_missing, timeframe}`. Empty buckets never become candles. The returned `range` covers returned observed buckets (including a forming candle) and reported gap buckets; it is `null` when no observations match, while an explicitly bounded empty window with elapsed closed buckets still reports its gap.
-- `range` is `null` when no observations match. `state` values: `AVAILABLE`, `NO_DATA_IN_RANGE` (no stored cycles in the window), `NO_VALID_OBSERVATIONS` (stored cycles exist but all were rejected), `UNAVAILABLE` (missing store or no cycles at/before cutoff).
+- `gaps` lists contiguous missing closed-bucket runs inside the effective span: start at the requested `from` bucket boundary when `from` is supplied (unless `limit` truncation removes earlier buckets, then the first returned observed bucket), otherwise the first returned observed bucket; end at the last closed bucket allowed by the cutoff and `to`. An unclosed forming bucket is never reported as missing, so `end_utc` never passes the cutoff: `{start_utc, end_utc, buckets_missing, timeframe}`. Empty buckets never become candles. The returned `range` covers returned observed buckets (including a forming candle) and reported gap buckets; when no observed candles are returned but gaps are reported, `range` is the combined gap extent (first gap `start_utc` to last gap `end_utc`); when neither candles nor gaps are returned, `range` is `null`.
+- `range` is `null` only when neither observed candles nor reported gaps exist; an empty bounded window with elapsed closed buckets reports its gap extent as `range`. `state` values: `AVAILABLE`, `NO_DATA_IN_RANGE` (no stored cycles in the window), `NO_VALID_OBSERVATIONS` (stored cycles exist but all were rejected), `UNAVAILABLE` (missing store or no cycles at/before cutoff).
 - Simulated mode adds `data_mode: "SIMULATED"`, `simulated: true`, `provenance: "SIMULATED"` on candles, and a `SIMULATED` warning; a simulated store is rejected (503) for live mode and a live store is rejected for simulated mode.
 
 ### 4.3 Error responses
@@ -330,8 +330,8 @@ The implementation was verified on 2026-12-26 and re-verified after the 2026-12-
 
 | Command | Result |
 |---|---|
-| `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` | **123 passed, 32 subtests passed** (117 before the 2026-12-27 corrections) |
-| `python -m pytest tests/ -q --tb=short` | **376 passed, 120 subtests passed** (370 before the 2026-12-27 corrections); baseline before Phase 1: 253 passed, 88 subtests passed |
+| `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` | **124 passed, 32 subtests passed** (117 before the 2026-12-27 corrections; 123 after the first three fixes) |
+| `python -m pytest tests/ -q --tb=short` | **377 passed, 120 subtests passed** (370 before the 2026-12-27 corrections; 376 after the first three fixes); baseline before Phase 1: 253 passed, 88 subtests passed |
 | `python -m unittest discover -s tests -t . -p "test_*.py"` | **Ran 187 tests — OK**; baseline: 174 (unchanged by the corrections; the new tests are pytest functions) |
 | `git diff --check` | Clean (before implementation commit and before documentation commit) |
 | Scope check (`git status`, `git diff --stat`) | Implementation commit: only 8 code/test files (`gsi/marketdata/*`, `gsi/chart_api.py`, `gsi/server.py`, `tests/test_marketdata.py`, `tests/test_chart_api.py`); documentation commit: spec, ROADMAP, README, REVIEWER_GUIDE, this report only |
@@ -354,7 +354,7 @@ Test coverage mapping to the requirements:
 - No server caching for market endpoints; repeated requests re-read the store read-only. Simple and safe at current sizes; performance is unmeasured for large series.
 - When the collector is not running, `gaps` reports the closed buckets up to the start of the cutoff bucket as missing and `freshness` reports `STALE`; this is honest staleness reporting, not a defect. An unclosed forming bucket is not counted as missing.
 - `quality_summary.rejected_samples_by_reason` is window-scoped to the requested `from`/`to`; per-candle rejection counts are bucket-scoped; `observations.rejection_reasons` is cutoff-wide.
-- Three defects raised by the independent audit of `76e8a84` (gap reporting, rejection summary, freshness) were corrected in `96a7958`; see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`.
+- Three defects raised by the independent audit of `76e8a84` (gap reporting, rejection summary, freshness) were corrected in `96a7958`, and the remaining `range` defect was corrected in `ca2b94f`; see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`.
 - A non-SQLite/garbage file or missing `raw_cycles` table returns 503 rather than `UNAVAILABLE`; only a missing file, empty `raw_cycles` table, or cycles only after the cutoff yield 200 `UNAVAILABLE`.
 
 ---
@@ -405,6 +405,19 @@ fix(charting): correct Phase 1 gap, rejection and freshness calculations
 $ git push origin main
 To https://github.com/ace2013hieco-aa/Gold-Index.git
    76e8a84..96a7958  main -> main
+```
+
+**Final range-correction commit (pushed 2026-12-27):**
+
+```text
+ca2b94fbf676055429dc8a83dfd69d14110fe6a0
+fix(charting): report range from gap buckets when no candles are returned
+```
+
+```text
+$ git push origin main
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   69438a7..ca2b94f  main -> main
 ```
 
 See `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`. The follow-up documentation/report commit for the corrections is pushed immediately after; Phase 1 awaits owner acceptance and re-audit.
