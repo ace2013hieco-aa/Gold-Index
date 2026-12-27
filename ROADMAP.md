@@ -1,18 +1,18 @@
 # GSI Roadmap
 
-**Current stage:** Step 0A — GSI Browser-Based Intraday Feasibility Prototype
+**Current stage:** Step 0A — GSI Browser-Based Intraday Feasibility Prototype (**COMPLETED and OWNER-APPROVED 2026-12-27**); Charting Workspace Phase 1 — Data Layer (**IMPLEMENTED, AUDITED and OWNER-ACCEPTED 2026-12-27**); next governance gate — define and submit a bounded scope for any subsequent GSI work and obtain explicit owner approval before implementation
 **Status date:** 2026-12-27
-**Status:** Step 0A deliverables implemented and verified for feasibility demonstration, including the permanent daily research archive (2026-12-25) and the 2026-12-26 audit corrections; **pending owner review — Step 0A is NOT approved and no approval for GSI v1.0 or any broader work beyond Step 0A has been granted.** Separately, the owner approved the corrected charting-workspace design and authorized **Phase 1 — Data Layer ONLY**; Phase 1 is implemented and verified (commit `d739e9f`, 2026-12-26), with three targeted audit corrections pushed on 2026-12-27 (commit `96a7958`) and a final `range` correction pushed on 2026-12-27 (commit `ca2b94f`); Phase 1 is awaiting owner acceptance and re-audit. **Phases 2–6 are NOT approved and NOT started.** The Phase 1 authorization does not approve Step 0A or any later stage.
+**Status:** Step 0A is COMPLETED and OWNER-APPROVED on 2026-12-27 as a feasibility prototype only, including the permanent daily research archive (2026-12-25) and the 2026-12-26 audit corrections. Step 0A acceptance does not approve GSI v1.0, Step 0B, any later stage or any claim of predictive validity. The charting-workspace corrected design was approved by the owner, who authorized **Phase 1 — Data Layer ONLY**; Phase 1 is IMPLEMENTED, AUDITED and OWNER-ACCEPTED on 2026-12-27 (implementation commit `d739e9f`; audited corrections `96a7958` and `ca2b94f`; documentation commits `76e8a84`, `69438a7` and `7dfd97a`). Phase 1 acceptance does not authorize Phase 2. **Phases 2–6 are NOT approved and NOT started. Step 0B is NOT approved and NOT started.** Owner approval record: `reports/2026-12-27-owner-approval-step0a-and-charting-phase1.md`.
 
 Guiding rules for every stage: free, access-respecting data sources only; no bypassing access controls; no paid feeds, broker credentials, OAuth or order execution unless explicitly authorized in a later scope; explicit provenance labels and disclosures; simulated data isolated and labelled; no look-ahead or neutral imputation; no predictive claim from tiny samples.
 
 ---
 
-## Step 0A — Browser-based intraday feasibility prototype (current)
+## Step 0A — Browser-based intraday feasibility prototype (COMPLETED and OWNER-APPROVED 2026-12-27)
 
 **Question:** can a browser-based intraday GSI be built and run from free, permissible data sources with transparent, causal methodology and honest handling of warm-up, missing data, staleness and evidence?
 
-**Status: deliverables implemented and audited; PENDING OWNER REVIEW — NOT APPROVED (provisional research; not GSI v1.0).**
+**Status: COMPLETED and OWNER-APPROVED on 2026-12-27 as a feasibility prototype only (provisional research; not GSI v1.0).** Step 0A acceptance covers the deliverables listed below and the dated reports. It does not approve GSI v1.0, Step 0B, factor expansion, final weights, any later stage or any claim of predictive validity. The technical constraints below remain in force.
 
 | Deliverable | Status | Where / verification |
 |---|---|---|
@@ -46,9 +46,9 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 
 ---
 
-## Charting workspace — owner-approved design; Phase 1 data layer implemented (Phases 2–6 NOT approved / NOT started)
+## Charting workspace — owner-approved design; Phase 1 data layer implemented, audited and owner-accepted (Phases 2–6 NOT approved / NOT started)
 
-**Status:** The corrected design was approved by the owner, who authorized **Phase 1 — Data Layer ONLY**. Phase 1 is implemented, tested and pushed (implementation commit `d739e9f3c8b8d3b69820049864286eb06f383358`), with three targeted audit corrections pushed on 2026-12-27 (commit `96a7958e7770c7d62fa773e3664ca1866452a53f`) and a final `range` correction pushed on 2026-12-27 (commit `ca2b94fbf676055429dc8a83dfd69d14110fe6a0`). Phase 1 is awaiting owner acceptance and re-audit. **Phases 2–6 are NOT approved and NOT started.** Step 0A remains pending owner review and NOT approved. Phase 1 does not authorize any subsequent phase.
+**Status:** The corrected design was approved by the owner, who authorized **Phase 1 — Data Layer ONLY**. Phase 1 is IMPLEMENTED, AUDITED and OWNER-ACCEPTED on 2026-12-27 (implementation commit `d739e9f3c8b8d3b69820049864286eb06f383358`; three targeted audit corrections `96a7958e7770c7d62fa773e3664ca1866452a53f`; final `range` correction `ca2b94fbf676055429dc8a83dfd69d14110fe6a0`; documentation commits `76e8a84`, `69438a7` and `7dfd97a`). Acceptance is recorded in `reports/2026-12-27-owner-approval-step0a-and-charting-phase1.md`. **Phase 1 acceptance does not authorize Phase 2. Phases 2–6 are NOT approved and NOT started.** Step 0A is COMPLETED and OWNER-APPROVED on 2026-12-27 as a feasibility prototype only. Phase 1 does not authorize any subsequent phase.
 
 | Item | Status | Where |
 |---|---|---|
@@ -57,7 +57,7 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 
 ### Phase 1 — Data Layer implementation record (2026-12-26; Phase 1 only)
 
-**Status:** Implemented and verified under explicit owner authorization for **Phase 1 — Data Layer ONLY**. **Phase 1 does not authorize Phase 2 or any later phase.** Step 0A remains pending owner review and NOT approved.
+**Status:** Implemented, audited and OWNER-ACCEPTED on 2026-12-27 under explicit owner authorization for **Phase 1 — Data Layer ONLY**. **Phase 1 acceptance does not authorize Phase 2 or any later phase.** Step 0A is COMPLETED and OWNER-APPROVED on 2026-12-27 as a feasibility prototype only.
 
 | Item | Result |
 |---|---|
@@ -70,9 +70,9 @@ Guiding rules for every stage: free, access-respecting data sources only; no byp
 | Tests and validation | After the final 2026-12-27 `range` correction: `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` → **124 passed, 32 subtests passed** (117 before the 2026-12-27 corrections; 123 after the first three fixes; includes 13 unittest cases in `tests/test_chart_api.py`). Full suite: `python -m pytest tests/ -q --tb=short` → **377 passed, 120 subtests passed** (baseline before Phase 1: 253 passed, 88 subtests; 370 before the corrections; 376 after the first three fixes). `python -m unittest discover -s tests -t . -p "test_*.py"` → **Ran 187 tests, OK** (baseline: 174; new correction tests are pytest functions). `git diff --check` clean; scope check limited to the 8 Phase 1 files for the implementation, 4 files for the first correction commit and 2 files for the final `range` correction. Read-only smoke on local gitignored `runtime/live.sqlite3`: SHA-256 and directory entries unchanged; status `AVAILABLE`/`STALE` with 3,882 accepted observations, 18 rejected cycles, 0 complete 1D candles |
 | Documentation | `specifications/charting-workspace.md` §20 records the implementation, contracts, verification and limitations; README/REVIEWER_GUIDE updated; dated report `reports/2026-12-26-charting-workspace-phase1-data-layer.md` |
 | Known limitations | Sample-derived candles only from ~30 s last-price snapshots; no volume/bid/ask/tick; short accumulated history (0 complete UTC daily candles at the last reconciled cutoff); `low_coverage` threshold and display quality labels (`QUALITY_OK`, `LOW_SAMPLE_COVERAGE`, `GAP_DETECTED`, `FORMING`, `NO_DATA_GAP`) are **not implemented** (owner decisions, proposal only); no caching layer; when stored data stops before the request cutoff, missing closed buckets up to the start of the cutoff bucket appear in `gaps` (the unclosed forming bucket is never counted as missing); unbounded requests do not describe periods before the first returned observed bucket as gaps; no chart UI/library, indicators, drawings, workspace persistence, exhaustion ring/classifier, GSI scoring/model/weight/config change, new data source, collector cadence change, cTrader/broker/credentials/OAuth, paid/keyed endpoint or trading code |
-| Audit corrections (2026-12-27) | Three targeted fixes on commit `76e8a84` pushed as `96a7958`: gap reporting spans the requested `from` boundary when given (unless truncated) and ends at the last closed bucket allowed by cutoff/`to` (never the unclosed forming bucket); `quality_summary.rejected_samples_by_reason` is scoped to the requested `from`/`to` window (cutoff-wide only when unbounded); freshness age is measured from the latest accepted observation's source `updatedAt`, not `cycle_completed_at`, with `latest_accepted_source_time_utc` added. Final correction `ca2b94f`: when no observed candles are returned but gaps are reported, `range` is the combined gap extent (first gap `start_utc` to last gap `end_utc`); when neither candles nor gaps are returned, `range` stays `null`; observed-candle behavior is unchanged. Seven regression tests added; the `test_empty_bounded_window_reports_gap_not_candles` assertion now expects the gap extent as `range`. Details in `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`; Phase 1 awaits owner acceptance and re-audit |
+| Audit corrections (2026-12-27) | Three targeted fixes on commit `76e8a84` pushed as `96a7958`: gap reporting spans the requested `from` boundary when given (unless truncated) and ends at the last closed bucket allowed by cutoff/`to` (never the unclosed forming bucket); `quality_summary.rejected_samples_by_reason` is scoped to the requested `from`/`to` window (cutoff-wide only when unbounded); freshness age is measured from the latest accepted observation's source `updatedAt`, not `cycle_completed_at`, with `latest_accepted_source_time_utc` added. Final correction `ca2b94f`: when no observed candles are returned but gaps are reported, `range` is the combined gap extent (first gap `start_utc` to last gap `end_utc`); when neither candles nor gaps are returned, `range` stays `null`; observed-candle behavior is unchanged. Seven regression tests added; the `test_empty_bounded_window_reports_gap_not_candles` assertion now expects the gap extent as `range`. Details in `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`; owner acceptance recorded 2026-12-27 in `reports/2026-12-27-owner-approval-step0a-and-charting-phase1.md` |
 
-**Phase 1 does not authorize Phase 2, chart UI, or any subsequent phase. Step 0A remains pending owner review and is NOT approved.**
+**Phase 1 acceptance does not authorize Phase 2, chart UI, or any subsequent phase. Step 0A is COMPLETED and OWNER-APPROVED on 2026-12-27 as a feasibility prototype only; this does not approve GSI v1.0, Step 0B or any claim of predictive validity.**
 
 Key findings recorded by the proposal (2026-12-26 audit-corrected):
 - The current Gold-API collector supplies periodic last-price snapshots (~30 s polled) only. It does **not** supply genuine OHLC, volume, bid/ask or tick data. Candles would be **sample-derived** and must be labelled as such. The chart input is only endpoint key `gold_usd` = `https://api.gold-api.com/price/XAU`, with payload `symbol == "XAU"` and `currency == "USD"` validated explicitly; the inspected `"currency":"CAD"` example belongs to `cad_per_usd` (`/price/XAU/CAD`), not chart input. Failed/stale/invalid/future/duplicate samples are excluded from OHLC/coverage and disclosed only as metadata; `cycle_completed_at` is availability time; no forward-fill/interpolation/volume fabrication.
@@ -83,13 +83,13 @@ Key findings recorded by the proposal (2026-12-26 audit-corrected):
 - Exhaustion overbought/oversold classification must be price-only and independent of the GSI score; method and thresholds are unapproved. The legacy 0–40 bucket and score-42 observation are not used.
 - No server write path is proposed for the initial workspace: persistence would be browser-local, versioned and mode-isolated, with export/import. Server-side persistence requires separate approval.
 
-Phase 1 is the only authorized and implemented part of this scope. Phases 2–6 and all other items in this scope remain **not approved, not promised and not started**; they require the owner's explicit written decision on the open items in §16 of the specification and a separate bounded scope approval.
+Phase 1 is the only authorized, implemented and owner-accepted part of this scope. Phases 2–6 and all other items in this scope remain **not approved, not promised and not started**; they require the owner's explicit written decision on the open items in §16 of the specification and a separate bounded scope approval.
 
 ---
 
 ## Exit gates before any further GSI work
 
-No Step 0B, factor expansion, weight finalization or v1.0 approval should occur until the owner explicitly reviews Step 0A outputs and signs off on each gate below (proposed; not yet approved):
+Step 0A was reviewed and accepted by the owner on 2026-12-27 as a feasibility prototype only. No Step 0B, factor expansion, weight finalization, Charting Phase 2 or v1.0 work may start until the owner defines and approves a bounded written scope and explicitly signs off on the relevant gates below (proposed; not yet approved):
 
 1. **Methodology sign-off:** confirm factor set, weights, windows, normalization/floor/quality parameters, smoothing and session definitions in the v0.1.0 configs — or direct a new versioned config.
 2. **Live sample adequacy:** decide whether the accumulated live window is long enough or whether a longer multi-session accumulation (no look-ahead, still polling-only unless a permissible source is explicitly approved) is required before interpreting evidence.
@@ -97,6 +97,17 @@ No Step 0B, factor expansion, weight finalization or v1.0 approval should occur 
 4. **Evidence review:** inspect the exploratory tables and offline ablation with explicit acceptance that they are descriptive only and cannot validate predictive skill; define what a legitimate out-of-sample evaluation would require (separate scope).
 5. **Operational review:** persistence/backup of live SQLite state, host binding/exposure, deployment target (local vs container vs server), migration/versioning policy for schema and configs.
 6. **Scope approval for next stage:** written approval of a bounded next deliverable and explicit non-goals (GSI v1.0 approval is a separate, later gate; trading/execution is out of scope).
+
+---
+
+## Next governance gate (2026-12-27)
+
+Step 0A acceptance and Phase 1 acceptance are complete. Neither approval authorizes any later work.
+
+- Any subsequent GSI work (Step 0B, factor expansion, weight finalization, GSI v1.0 or another research stage) needs a bounded written scope submitted to the owner and explicit owner approval before implementation.
+- Any Charting Workspace Phase 2 work needs separate explicit owner approval and resolution of the open decisions in `specifications/charting-workspace.md` §16.
+- Step 0A acceptance does not approve GSI v1.0 and makes no claim of predictive validity.
+- Step 0B has no approved implementation scope and is not started.
 
 ---
 
@@ -141,3 +152,4 @@ Any future stage must ship with: versioned configs, updated methodology/source r
 | 2026-12-26 | Phase 1 data layer implemented and pushed (`d739e9f` on baseline `41e76d6`): 7 new files + `gsi/server.py` extended; new tests 117 passed + 32 subtests, full suite 370 passed + 120 subtests, unittest 187 OK; read-only smoke on local `runtime/live.sqlite3` left DB hash/entries unchanged | Delivers only the authorized Phase 1 data layer; no chart UI/library, indicators, drawings, persistence, exhaustion ring, GSI scoring/model/weight/config change, new data source, collector cadence change, cTrader/broker/OAuth or trading code; Phase 1 does not authorize later phases; Step 0A remains pending owner review and NOT approved |
 | 2026-12-27 | Phase 1 audit corrections pushed (`96a7958` on `76e8a84`): gap span starts at requested `from` when given (unless truncated) and ends at last closed bucket allowed by cutoff/`to` (never unclosed forming bucket); `quality_summary.rejected_samples_by_reason` window-scoped; freshness measured from latest accepted source `updatedAt` with `latest_accepted_source_time_utc`. New tests 123 passed + 32 subtests, full suite 376 passed + 120 subtests, unittest 187 OK | Targeted correction of three independent-audit defects only (gap reporting, rejection summary, freshness); no new functionality, endpoints, UI, data source, scoring or config change; Phase 1 is still awaiting owner acceptance/re-audit; later phases NOT approved/not started; Step 0A remains pending owner review and NOT approved |
 | 2026-12-27 | Final Phase 1 audit correction pushed (`ca2b94f` on `69438a7`): when no observed candles are returned but gaps are reported, `range` is set to the combined gap extent (first gap `start_utc` to last gap `end_utc`); when neither candles nor gaps are returned, `range` stays `null`; observed-candle, cutoff, forming-bucket, truncation and gap-count behavior unchanged. New tests 124 passed + 32 subtests, full suite 377 passed + 120 subtests, unittest 187 OK | Targeted correction of the remaining independent-audit defect (inconsistent `range: null` with populated gaps); no candles generated for missing periods, no interpolation/forward-fill, no new functionality, endpoints, UI, data source, scoring or config change; Phase 1 is still awaiting owner acceptance/re-audit; later phases NOT approved/not started; Step 0A remains pending owner review and NOT approved |
+| 2026-12-27 | Owner approval recorded: **Step 0A COMPLETED and OWNER-APPROVED**, and **Charting Workspace Phase 1 — Data Layer IMPLEMENTED, AUDITED and OWNER-ACCEPTED** | Documentation/governance update only (`reports/2026-12-27-owner-approval-step0a-and-charting-phase1.md`); Step 0A acceptance is limited to feasibility work and does not approve GSI v1.0, Step 0B or any claim of predictive validity; Phase 1 acceptance does not authorize Phase 2; Phases 2–6 and Step 0B remain NOT approved and NOT started; the next governance gate is a bounded written scope approved by the owner |
