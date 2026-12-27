@@ -154,19 +154,29 @@ The following were **not** performed: WP-2 implementation; complete OD-10 backup
 
 - Baseline: `517218ac1011ee44a8c5df43c9b0a9895469d1ba`
 - WP-1 implementation commit: `5875e75631aa2a95db092cb7d027c6e5f9f3c5ef` (`feat(backup): implement WP-1 standalone database snapshot component`)
-- Documentation/report commit: recorded below after commit/push.
+- Documentation/report commit: `68fc0e46c00d0bdb59d8b48c9789103dfc01d469` (`docs(operations): record WP-1 database snapshot component implementation`)
 
 ## 14. Push result
 
-Pending at report creation; updated below and in the immediate follow-up record commit after pushing to `origin/main`.
+Pushed complete implementation and documentation commits to `origin/main` without force-pushing or rewriting history:
+
+```text
+$ git push origin main
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   517218a..68fc0e4  main -> main
+```
+
+The record commit that fills in the documentation commit hash and push output above is pushed immediately after; the final remote tip and clean working-tree status are confirmed in the delivery message.
 
 ## 15. Working-tree status
 
-Clean before implementation; implementation and documentation changes are being committed and pushed as the delivery record below. Final clean status is verified in the delivery message and follow-up record commit.
+Clean at baseline. After the implementation and documentation commits were pushed, only this report's delivery-record update remained, which is committed and pushed immediately as the follow-up record commit; final clean status and remote SHA are verified in the delivery message.
 
 ---
 
 ## Delivery record
 
+- Baseline: `517218ac1011ee44a8c5df43c9b0a9895469d1ba`
 - WP-1 implementation commit: `5875e75631aa2a95db092cb7d027c6e5f9f3c5ef` (`feat(backup): implement WP-1 standalone database snapshot component`)
-- Documentation commit and push evidence: to be recorded immediately after commit/push.
+- Documentation commit: `68fc0e46c00d0bdb59d8b48c9789103dfc01d469` (`docs(operations): record WP-1 database snapshot component implementation`)
+- Push: `517218a..68fc0e4  main -> main` to `origin` (`https://github.com/ace2013hieco-aa/Gold-Index.git`)
