@@ -7,6 +7,7 @@
 **Baseline:** verified local and remote `main` at `41e76d66f85e17b106b1c17ac06ac9680caddbd1` (`origin` = `https://github.com/ace2013hieco-aa/Gold-Index.git`). The local checkout matched `origin/main` at start (`git fetch origin`; clean tree).
 **Implementation commit:** `d739e9f3c8b8d3b69820049864286eb06f383358` — `feat(charting): add Phase 1 read-only market-data layer and candle API`, pushed to `origin/main` (`41e76d6..d739e9f main -> main`).
 **Documentation/report commit:** the follow-up commit on `main` that adds this report and updates the specification, ROADMAP, README and REVIEWER_GUIDE (pushed immediately after the implementation commit; see §9).
+**Audit correction (2026-12-27):** commit `96a7958e7770c7d62fa773e3664ca1866452a53f` corrects three audit defects (gap reporting, range-scoped rejection summary, source-timestamp freshness), pushed to `origin/main` (`76e8a84..96a7958 main -> main`); see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`. This report's affected statements and counts below reflect that correction.
 
 ---
 
@@ -140,12 +141,13 @@ Example (abbreviated; `...` marks omitted fields; synthetic fixture values):
   "freshness": {
     "observed_at_utc": "2026-12-23T00:02:00.000000Z",
     "latest_accepted_observation_utc": "2026-12-23T00:01:30.000000Z",
-    "age_seconds": 30.0, "limit_seconds": 90.0, "state": "LIVE"
+    "latest_accepted_source_time_utc": "2026-12-23T00:01:25.000000Z",
+    "age_seconds": 35.0, "limit_seconds": 90.0, "state": "LIVE"
   },
   "connection": {
     "state": "CONNECTED", "last_attempt_utc": "2026-12-23T00:01:30.000000Z",
     "last_success_utc": "2026-12-23T00:01:30.000000Z", "consecutive_failures": 0,
-    "last_error": null, "freshness_seconds": 30.0, "freshness_limit_seconds": 90.0,
+    "last_error": null, "freshness_seconds": 35.0, "freshness_limit_seconds": 90.0,
     "data_mode": "LIVE"
   },
   "observations": {
@@ -167,7 +169,7 @@ Example (abbreviated; `...` marks omitted fields; synthetic fixture values):
 }
 ```
 
-States: `data_state` is `AVAILABLE`, `NO_VALID_OBSERVATIONS` or `UNAVAILABLE`; `freshness.state` is `LIVE` (age ≤ limit), `STALE` (age > limit) or `UNAVAILABLE`; `connection.state` is `CONNECTED`, `STALE` or `UNAVAILABLE`. No raw price is present in status.
+States: `data_state` is `AVAILABLE`, `NO_VALID_OBSERVATIONS` or `UNAVAILABLE`; `freshness.state` is `LIVE` (age ≤ limit), `STALE` (age > limit) or `UNAVAILABLE`; `connection.state` is `CONNECTED`, `STALE` or `UNAVAILABLE`. `freshness.age_seconds` is measured from the latest accepted observation's source `updatedAt` (`latest_accepted_source_time_utc`), not from `cycle_completed_at`. No raw price is present in status.
 
 ### 4.2 `GET`/`HEAD /api/market/candles`
 
@@ -252,7 +254,7 @@ Example response (abbreviated; synthetic fixture: 4 admitted samples at 00:00:10
     "gap_count": 0, "largest_gap_seconds": 0.0, "max_internal_gap_seconds": 60.0
   },
   "observations": { "cycles_considered": 4, "accepted_unique": 4, "rejected_total": 0, "...": "..." },
-  "freshness": { "state": "LIVE", "age_seconds": 0.0, "limit_seconds": 90.0, "latest_accepted_observation_utc": "2026-12-23T00:03:00.000000Z" },
+  "freshness": { "state": "LIVE", "age_seconds": 5.0, "limit_seconds": 90.0, "latest_accepted_observation_utc": "2026-12-23T00:03:00.000000Z", "latest_accepted_source_time_utc": "2026-12-23T00:02:55.000000Z" },
   "warnings": ["SAMPLE-DERIVED OHLC from periodic last-price snapshots (~30 s polled); not exchange or broker OHLC; volume is not available"]
 }
 ```
@@ -260,7 +262,7 @@ Example response (abbreviated; synthetic fixture: 4 admitted samples at 00:00:10
 Notes on the contract:
 
 - `candles` contains **closed** buckets only, ascending by `bucket_start_utc`. The current bucket at the cutoff is returned separately as `forming_candle` (or `null` when the cutoff bucket has no observations). A closed bucket with missing nominal slots stays in `candles` with `is_complete: false` and flag `incomplete`; it is never hidden.
-- `gaps` lists contiguous missing-bucket runs inside the returned span (from the first returned observed bucket up to the last elapsed bucket at the cutoff or the requested `to`, whichever is earlier): `{start_utc, end_utc, buckets_missing, timeframe}`. Empty buckets never become candles.
+- `gaps` lists contiguous missing closed-bucket runs inside the effective span: start at the requested `from` bucket boundary when `from` is supplied (unless `limit` truncation removes earlier buckets, then the first returned observed bucket), otherwise the first returned observed bucket; end at the last closed bucket allowed by the cutoff and `to`. An unclosed forming bucket is never reported as missing, so `end_utc` never passes the cutoff: `{start_utc, end_utc, buckets_missing, timeframe}`. Empty buckets never become candles. The returned `range` covers returned observed buckets (including a forming candle) and reported gap buckets; it is `null` when no observations match, while an explicitly bounded empty window with elapsed closed buckets still reports its gap.
 - `range` is `null` when no observations match. `state` values: `AVAILABLE`, `NO_DATA_IN_RANGE` (no stored cycles in the window), `NO_VALID_OBSERVATIONS` (stored cycles exist but all were rejected), `UNAVAILABLE` (missing store or no cycles at/before cutoff).
 - Simulated mode adds `data_mode: "SIMULATED"`, `simulated: true`, `provenance: "SIMULATED"` on candles, and a `SIMULATED` warning; a simulated store is rejected (503) for live mode and a live store is rejected for simulated mode.
 
@@ -302,6 +304,9 @@ Rejection reason codes (all reported in counts; rejected observations never ente
 - Audit timestamps: each candle's `quality` preserves first/last observation availability times (`cycle_completed_at`) and first/last source times (`updatedAt`).
 - No interpolation, no forward-fill, no volume fabrication, no empty-bucket candles; gaps are explicit.
 - `from`/`to` filter by bucket start (`from <= bucket_start < to`). `limit` keeps the most recent observed buckets in range and marks `truncated: true`.
+- Gaps cover missing closed buckets in the effective span: from the requested `from` boundary (unless truncated) or first returned observed bucket, to the last closed bucket allowed by cutoff and `to`; an unclosed forming bucket is never counted as missing.
+- `quality_summary.rejected_samples_by_reason` is scoped to the requested `from`/`to` window (same bucket rule as candle filtering); unbounded requests include all cutoff-wide rejections, including cycles with unplaceable timestamps. Per-candle rejected counts are bucket-scoped; `observations.rejection_reasons` remains cutoff-wide.
+- Freshness: `age_seconds = max(0, now − latest accepted observation source updatedAt)`; `state` is `LIVE` when `age_seconds <= limit_seconds`, otherwise `STALE`. `latest_accepted_observation_utc` remains the availability time.
 
 ### 5.3 Deferred (not implemented; owner decisions)
 
@@ -313,21 +318,21 @@ Rejection reason codes (all reported in counts; rejected observations never ente
 
 - Candles are sample-derived from ~30 s last-price snapshots: intraperiod extremes can be missed; open/close are first/last polled snapshots; no volume, bid/ask or tick data.
 - Stored history is short: at the last reconciled cutoff (`2026-12-25T15:04:21.576181Z`) there were 0 genuinely complete UTC daily candles and 1 complete 4h bucket. No backfill is permitted.
-- If the stored data stops before the request cutoff, the missing buckets up to the cutoff bucket appear in `gaps` and `forming_candle` is `null` unless the cutoff bucket has observations; this is intentional (no fabrication) and shows staleness together with `freshness`/`connection`.
-- Gaps are computed inside the returned span (first returned observed bucket to the last elapsed bucket at the cutoff or `to`); periods before the first returned bucket are not described as gaps.
-- `rejected_samples_by_reason` in `quality_summary` covers rejected cycles at/before the cutoff (not only the selected `from`/`to` window); per-bucket rejected counts cover that bucket.
+- If the stored data stops before the request cutoff, missing closed buckets up to the start of the cutoff bucket appear in `gaps`; the unclosed forming bucket is never reported as missing, and `forming_candle` is `null` unless the cutoff bucket has observations; this is intentional (no fabrication) and shows staleness together with `freshness`/`connection`.
+- Gaps start at the requested `from` bucket boundary when `from` is supplied and not truncated; otherwise at the first returned observed bucket. Unbounded requests do not describe periods before the first returned observed bucket as gaps. Gap ends never pass the cutoff.
+- `rejected_samples_by_reason` in `quality_summary` is scoped to the requested `from`/`to` window; unbounded requests include cutoff-wide rejections (including unplaceable timestamps). Per-bucket rejected counts cover that bucket.
 
 ---
 
 ## 6. Tests executed and exact results
 
-All commands were executed on 2026-12-26 in the working tree after the Phase 1 code was complete (Python 3.14.1, Windows, Git Bash; no network used by tests).
+The implementation was verified on 2026-12-26 and re-verified after the 2026-12-27 audit corrections (Python 3.14.1, Windows, Git Bash; no network used by tests). Counts below include the six regression tests added on 2026-12-27.
 
 | Command | Result |
 |---|---|
-| `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` | **117 passed, 32 subtests passed** (1.53 s) |
-| `python -m pytest tests/ -q --tb=short` | **370 passed, 120 subtests passed** (54.71 s); baseline before Phase 1: 253 passed, 88 subtests passed |
-| `python -m unittest discover -s tests -t . -p "test_*.py"` | **Ran 187 tests in 48.801s — OK**; baseline: 174 |
+| `python -m pytest tests/test_marketdata.py tests/test_chart_api.py -q --tb=short` | **123 passed, 32 subtests passed** (117 before the 2026-12-27 corrections) |
+| `python -m pytest tests/ -q --tb=short` | **376 passed, 120 subtests passed** (370 before the 2026-12-27 corrections); baseline before Phase 1: 253 passed, 88 subtests passed |
+| `python -m unittest discover -s tests -t . -p "test_*.py"` | **Ran 187 tests — OK**; baseline: 174 (unchanged by the corrections; the new tests are pytest functions) |
 | `git diff --check` | Clean (before implementation commit and before documentation commit) |
 | Scope check (`git status`, `git diff --stat`) | Implementation commit: only 8 code/test files (`gsi/marketdata/*`, `gsi/chart_api.py`, `gsi/server.py`, `tests/test_marketdata.py`, `tests/test_chart_api.py`); documentation commit: spec, ROADMAP, README, REVIEWER_GUIDE, this report only |
 | Read-only smoke against local gitignored `runtime/live.sqlite3` (direct provider calls) | SHA-256 and directory entries unchanged before/after `status` + `candles` (`5m`, `1h`, `1D`); status `AVAILABLE`/`STALE` (age stale at current clock), 3,882 unique accepted observations, 18 rejected cycles, 0 cycles after cutoff; 3 closed incomplete 1D candles, `volume: null`, `sample_count: 816`, `coverage_ratio: 0.283333`, `is_complete: false` for 2026-12-23 |
@@ -347,8 +352,9 @@ Test coverage mapping to the requirements:
 - Owner decisions in `specifications/charting-workspace.md` §16 items 2–9 remain open: chart library choice, exhaustion classifier/thresholds, `low_coverage`/quality-label policy, persistence location, per-timeframe GSI display rules, indicator defaults/computation side, daily boundary, and separate scope approval for each later phase.
 - Short accumulated history means 1D/4h candles are mostly incomplete; indicators are not implemented and would require sufficient closed bars when later authorized.
 - No server caching for market endpoints; repeated requests re-read the store read-only. Simple and safe at current sizes; performance is unmeasured for large series.
-- `gaps` trailing behaviour up to the current cutoff bucket when the store stopped is intentional but will show a large trailing gap while the collector is not running; this is honest staleness reporting, not a defect.
-- `quality_summary.rejected_samples_by_reason` is cutoff-scoped, not range-scoped (documented in §5.4); per-candle rejection counts are bucket-scoped.
+- When the collector is not running, `gaps` reports the closed buckets up to the start of the cutoff bucket as missing and `freshness` reports `STALE`; this is honest staleness reporting, not a defect. An unclosed forming bucket is not counted as missing.
+- `quality_summary.rejected_samples_by_reason` is window-scoped to the requested `from`/`to`; per-candle rejection counts are bucket-scoped; `observations.rejection_reasons` is cutoff-wide.
+- Three defects raised by the independent audit of `76e8a84` (gap reporting, rejection summary, freshness) were corrected in `96a7958`; see `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`.
 - A non-SQLite/garbage file or missing `raw_cycles` table returns 503 rather than `UNAVAILABLE`; only a missing file, empty `raw_cycles` table, or cycles only after the cutoff yield 200 `UNAVAILABLE`.
 
 ---
@@ -387,6 +393,21 @@ To https://github.com/ace2013hieco-aa/Gold-Index.git
 Local `main` matched the remote baseline `41e76d66f85e17b106b1c17ac06ac9680caddbd1` before the commit (`git fetch origin`; clean tree). The implementation commit was pushed directly to `origin/main` after an inspection of the staged diff (`git diff --cached --check` clean; 8 files, 3,131 insertions, 1 deletion).
 
 The follow-up documentation/report commit (this file, `specifications/charting-workspace.md`, `ROADMAP.md`, `README.md`, `REVIEWER_GUIDE.md`) is pushed to `origin/main` immediately after the implementation commit; `git branch -r --contains d739e9f3c8b8d3b69820049864286eb06f383358` confirms the implementation commit is on `origin/main`. Final remote tip hash and final push output appear in the delivery summary. Working tree clean after delivery.
+
+**Audit-correction commit (pushed 2026-12-27):**
+
+```text
+96a7958e7770c7d62fa773e3664ca1866452a53f
+fix(charting): correct Phase 1 gap, rejection and freshness calculations
+```
+
+```text
+$ git push origin main
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   76e8a84..96a7958  main -> main
+```
+
+See `reports/2026-12-27-charting-workspace-phase1-audit-corrections.md`. The follow-up documentation/report commit for the corrections is pushed immediately after; Phase 1 awaits owner acceptance and re-audit.
 
 ---
 
