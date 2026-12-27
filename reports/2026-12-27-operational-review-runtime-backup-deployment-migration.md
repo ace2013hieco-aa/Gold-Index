@@ -477,12 +477,14 @@ The correction record commit that fills in the commit hash and push output above
 **OD-14 follow-up commit (2026-12-27):**
 
 ```text
-<pending-OD14-commit>
+ba3bee4a280e41bc08dfbd2adab04136e4acd067
+docs(operations): complete OD-14 December 25 archive refresh and verification
 ```
 
 ```text
 $ git push origin main
-<pending-OD14-push>
+To https://github.com/ace2013hieco-aa/Gold-Index.git
+   2d18f4d..ba3bee4  main -> main
 ```
 
 The OD-14 record commit that fills in the commit hash and push output above is pushed immediately after; the final remote tip and clean working-tree status are confirmed in the delivery message.
