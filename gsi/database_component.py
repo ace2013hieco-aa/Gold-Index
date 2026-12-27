@@ -6,17 +6,21 @@ remains UNPROVEN; this module never reports a durable-publication state.
 """
 from __future__ import annotations
 
+import ctypes
+import errno
 import hashlib
 import json
 import os
+import platform
 import re
 import sqlite3
+import stat
 import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import APP_NAME, __version__, db
 from .timeutil import format_utc, now_utc
@@ -105,6 +109,181 @@ def _json_bytes(obj: Any) -> bytes:
 
 def _utc(now: datetime | None) -> str:
     return format_utc(now if now is not None else now_utc())
+
+
+def _lexists(path: Path) -> bool:
+    return os.path.lexists(os.fspath(Path(path)))
+
+
+def _is_link(path: Path) -> bool:
+    """Return True for symlinks and (where supported) Windows junctions."""
+    raw = os.fspath(Path(path))
+    try:
+        if os.path.islink(raw):
+            return True
+        is_junction = getattr(os.path, "isjunction", None)
+        return bool(is_junction is not None and is_junction(raw))
+    except OSError:
+        return False
+
+
+def _lstat_mode(path: Path) -> int | None:
+    try:
+        return os.lstat(os.fspath(Path(path))).st_mode
+    except OSError:
+        return None
+
+
+def _path_namespace_error(path: Path, label: str) -> str | None:
+    if not _lexists(path):
+        return None
+    if _is_link(path):
+        return f"namespace {label} is a symlink; refusing to traverse"
+    try:
+        st = os.lstat(os.fspath(Path(path)))
+    except OSError as exc:
+        return f"cannot inspect namespace {label}: {exc}"
+    if not stat.S_ISDIR(st.st_mode):
+        return f"namespace {label} is not a directory"
+    return None
+
+
+def _namespace_errors(root: Path, keys: tuple[str, ...] = ("base", "database", "receipts", "locks")) -> list[str]:
+    """Return namespace-directory problems without following symlinks."""
+    paths = component_paths(Path(root))
+    base_error = _path_namespace_error(paths["base"], "components")
+    if base_error is not None:
+        return [base_error]
+    labels = {
+        "database": "components/database",
+        "receipts": "components/receipts",
+        "locks": "components/.locks",
+    }
+    errors: list[str] = []
+    for key in keys:
+        if key == "base":
+            continue
+        error = _path_namespace_error(paths[key], labels[key])
+        if error is not None:
+            errors.append(error)
+    return errors
+
+
+def _regular_file_error(path: Path, label: str, expected_dir: Path | None = None) -> str | None:
+    """Check a regular, non-link file (and optionally containment) without opening it."""
+    if _is_link(path):
+        return f"{label} is a symlink; refusing to follow"
+    try:
+        st = os.lstat(os.fspath(Path(path)))
+    except FileNotFoundError:
+        return f"missing {label}"
+    except OSError as exc:
+        return f"cannot inspect {label}: {exc}"
+    if not stat.S_ISREG(st.st_mode):
+        return f"{label} is not a regular file"
+    if expected_dir is not None:
+        try:
+            base_real = Path(expected_dir).resolve(strict=True)
+            file_real = Path(path).resolve(strict=True)
+            file_real.relative_to(base_real)
+        except (OSError, ValueError):
+            return f"{label} resolves outside expected directory"
+    return None
+
+
+_LINUX_RENAMEAT2_LOADED = False
+_LINUX_RENAMEAT2_CALL: Callable[[bytes, bytes], int] | None = None
+
+
+def _load_linux_renameat2() -> Callable[[bytes, bytes], int] | None:
+    global _LINUX_RENAMEAT2_LOADED, _LINUX_RENAMEAT2_CALL
+    if _LINUX_RENAMEAT2_LOADED:
+        return _LINUX_RENAMEAT2_CALL
+    _LINUX_RENAMEAT2_LOADED = True
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return None
+    at_fdcwd = -100
+    rename_noreplace = 1
+    fn = getattr(libc, "renameat2", None)
+    if fn is not None:
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+
+        def call_libc(src: bytes, dst: bytes) -> int:
+            return int(fn(at_fdcwd, src, at_fdcwd, dst, rename_noreplace))
+
+        _LINUX_RENAMEAT2_CALL = call_libc
+        return _LINUX_RENAMEAT2_CALL
+    syscall_numbers = {
+        "x86_64": 316,
+        "amd64": 316,
+        "aarch64": 276,
+        "arm64": 276,
+        "riscv64": 276,
+        "i386": 353,
+        "i686": 353,
+        "armv7l": 382,
+        "ppc64le": 357,
+        "s390x": 347,
+    }
+    number = syscall_numbers.get(platform.machine().lower())
+    if number is None:
+        return None
+    syscall_fn = libc.syscall
+    syscall_fn.restype = ctypes.c_long
+
+    def call_syscall(src: bytes, dst: bytes) -> int:
+        return int(syscall_fn(
+            ctypes.c_long(number),
+            ctypes.c_long(at_fdcwd),
+            ctypes.c_char_p(src),
+            ctypes.c_long(at_fdcwd),
+            ctypes.c_char_p(dst),
+            ctypes.c_uint(rename_noreplace),
+        ))
+
+    _LINUX_RENAMEAT2_CALL = call_syscall
+    return _LINUX_RENAMEAT2_CALL
+
+
+def _atomic_no_replace_supported() -> bool:
+    if sys.platform == "win32":
+        return True
+    if sys.platform.startswith("linux"):
+        return _load_linux_renameat2() is not None
+    return False
+
+
+def _atomic_move_no_replace(src: Path, dst: Path, kind: str) -> None:
+    """Atomically move src to dst only if dst does not already exist.
+
+    Windows os.rename uses no-replace semantics. Linux uses renameat2 with
+    RENAME_NOREPLACE. Other platforms fail closed before publication.
+    """
+    src_path = Path(src)
+    dst_path = Path(dst)
+    if not _atomic_no_replace_supported():
+        raise OSError(
+            errno.ENOTSUP,
+            f"atomic no-replace {kind} move is not supported on this platform",
+            str(dst_path),
+        )
+    if sys.platform == "win32":
+        # MoveFileExW without MOVEFILE_REPLACE_EXISTING: fails if dst exists.
+        os.rename(src_path, dst_path)
+        return
+    fn = _load_linux_renameat2()
+    if fn is None:
+        raise OSError(errno.ENOTSUP, f"atomic no-replace {kind} move is unavailable", str(dst_path))
+    ctypes.set_errno(0)
+    result = fn(os.fsencode(src_path), os.fsencode(dst_path))
+    if result != 0:
+        error_number = ctypes.get_errno() or errno.EIO
+        if error_number in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            error_number = errno.ENOTSUP
+        raise OSError(error_number, os.strerror(error_number), str(dst_path))
 
 
 def _write_flushed(path: Path, data: bytes) -> None:
@@ -209,6 +388,45 @@ def _ensure_source_allowed(root: Path, source_path: Path) -> None:
         )
 
 
+def _run_online_backup(source: sqlite3.Connection, destination: sqlite3.Connection) -> None:
+    """Single invocation point for the SQLite Online Backup API."""
+    source.backup(destination)
+
+
+def _require_synthetic_source_mode(source: sqlite3.Connection) -> None:
+    """Affirmatively qualify the source before any Online Backup API call.
+
+    WP-1 source eligibility is intentionally synthetic/test-only: the stored
+    project mode must be exactly SIMULATED. Missing, malformed, unknown and
+    LIVE modes are rejected before destination creation or backup.
+    """
+    try:
+        mode_row = source.execute("SELECT value FROM meta WHERE key = 'mode'").fetchone()
+    except sqlite3.Error as exc:
+        raise ComponentError(f"source database metadata cannot be read: {exc}") from exc
+    if mode_row is None:
+        raise ComponentError(
+            "refusing source database with missing meta.mode; WP-1 source eligibility "
+            "requires an explicit SIMULATED synthetic/test database"
+        )
+    mode_value = mode_row[0]
+    if not isinstance(mode_value, str) or mode_value.strip() != mode_value:
+        raise ComponentError(
+            f"refusing source database with malformed meta.mode {mode_value!r}; "
+            "WP-1 requires an explicit SIMULATED synthetic/test database"
+        )
+    if mode_value == db.DATA_MODE_LIVE:
+        raise ComponentError(
+            "refusing to snapshot a database labelled LIVE; WP-1 authorization "
+            "covers disposable synthetic databases only"
+        )
+    if mode_value != db.DATA_MODE_SIMULATED:
+        raise ComponentError(
+            f"refusing source database with mode {mode_value!r}; WP-1 source eligibility "
+            "requires an explicit SIMULATED synthetic/test database"
+        )
+
+
 def verify_snapshot(
     snapshot_path: Path,
     *,
@@ -230,12 +448,19 @@ def verify_snapshot(
         "tables": {},
         "table_row_counts": {},
     }
-    if not snapshot_path.is_file():
-        errors.append("snapshot file missing")
+    file_error = _regular_file_error(snapshot_path, "snapshot file")
+    if file_error is not None:
+        errors.append(file_error)
         return result
-    present_sidecars = [p.name for p in _sidecars(snapshot_path) if p.exists()]
+    sidecars = _sidecars(snapshot_path)
+    linked_sidecars = [p.name for p in sidecars if _is_link(p)]
+    present_sidecars = [p.name for p in sidecars if _lexists(p)]
+    if linked_sidecars:
+        errors.append(f"snapshot sidecars are symlinks; refusing to open: {linked_sidecars}")
     if present_sidecars:
         errors.append(f"snapshot requires sidecar files: {present_sidecars}")
+    if errors:
+        return result
     conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(_sqlite_ro_uri(snapshot_path), uri=True, timeout=30.0)
@@ -256,8 +481,11 @@ def verify_snapshot(
         schema_value = schema_row["value"] if schema_row else None
         result["database_mode"] = mode_value
         result["schema_version"] = schema_value
-        if mode_value not in (db.DATA_MODE_LIVE, db.DATA_MODE_SIMULATED):
-            errors.append(f"invalid stored database mode: {mode_value!r}")
+        if mode_value != db.DATA_MODE_SIMULATED:
+            errors.append(
+                f"stored database mode {mode_value!r} is not SIMULATED; "
+                "WP-1 verification accepts synthetic/test-only databases only"
+            )
         elif expected_mode is not None and mode_value != expected_mode:
             errors.append(f"stored database mode {mode_value!r} does not match expected {expected_mode!r}")
         wanted_schema = str(expected_schema) if expected_schema is not None else str(db.SCHEMA_VERSION)
@@ -288,7 +516,7 @@ def verify_snapshot(
     finally:
         if conn is not None:
             conn.close()
-    after_sidecars = [p.name for p in _sidecars(snapshot_path) if p.exists()]
+    after_sidecars = [p.name for p in _sidecars(snapshot_path) if _lexists(p)]
     result["self_contained"] = not present_sidecars and not after_sidecars and result["journal_mode"] != "wal"
     if after_sidecars:
         errors.append(f"read-only verification left sidecar files: {after_sidecars}")
@@ -298,8 +526,11 @@ def verify_snapshot(
 
 def _create_snapshot(source_path: Path, destination: Path) -> tuple[str, str]:
     source_path = Path(source_path)
-    if not source_path.is_file():
-        raise ComponentError(f"source database not found: {source_path}")
+    file_error = _regular_file_error(source_path, "source database")
+    if file_error is not None:
+        raise ComponentError(file_error)
+    if _is_link(source_path):
+        raise ComponentError("refusing to open a symlinked source database")
     started = _utc(None)
     src: sqlite3.Connection | None = None
     dst: sqlite3.Connection | None = None
@@ -307,20 +538,13 @@ def _create_snapshot(source_path: Path, destination: Path) -> tuple[str, str]:
         src = sqlite3.connect(_sqlite_ro_uri(source_path), uri=True, timeout=30.0)
         src.execute("PRAGMA query_only = ON")
         src.execute("PRAGMA busy_timeout = 30000")
-        try:
-            mode_row = src.execute("SELECT value FROM meta WHERE key = 'mode'").fetchone()
-        except sqlite3.Error as exc:
-            raise ComponentError(f"source database metadata cannot be read: {exc}") from exc
-        if mode_row is not None and mode_row[0] == db.DATA_MODE_LIVE:
-            raise ComponentError(
-                "refusing to snapshot a database labelled LIVE; WP-1 authorization "
-                "covers disposable synthetic databases only"
-            )
+        _require_synthetic_source_mode(src)
+        # Only after affirmative SIMULATED eligibility is destination opened.
         dst = sqlite3.connect(str(destination), timeout=30.0)
         dst.execute("PRAGMA journal_mode = DELETE")
         dst.execute("PRAGMA synchronous = FULL")
         dst.execute("PRAGMA foreign_keys = ON")
-        src.backup(dst)
+        _run_online_backup(src, dst)
         dst.commit()
         # The backup API copies the source header, including a WAL journal mode.
         # Convert the completed image to a self-contained DELETE-journal database.
@@ -335,7 +559,7 @@ def _create_snapshot(source_path: Path, destination: Path) -> tuple[str, str]:
             dst.close()
         if src is not None:
             src.close()
-    sidecars = [p.name for p in _sidecars(destination) if p.exists()]
+    sidecars = [p.name for p in _sidecars(destination) if _lexists(p)]
     if sidecars:
         raise ComponentError(f"snapshot creation left sidecar files: {sidecars}")
     flush_file_data(destination)
@@ -345,8 +569,9 @@ def _create_snapshot(source_path: Path, destination: Path) -> tuple[str, str]:
 def _parse_checksums(path: Path) -> tuple[dict[str, str], list[str]]:
     errors: list[str] = []
     listed: dict[str, str] = {}
-    if not path.is_file():
-        return listed, [f"missing {CHECKSUM_FILE}"]
+    file_error = _regular_file_error(path, CHECKSUM_FILE)
+    if file_error is not None:
+        return listed, [file_error]
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -373,8 +598,9 @@ def _parse_checksums(path: Path) -> tuple[dict[str, str], list[str]]:
 
 def _metadata_checks(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     errors: list[str] = []
-    if not path.is_file():
-        return None, [f"missing {COMPONENT_FILE}"]
+    file_error = _regular_file_error(path, COMPONENT_FILE)
+    if file_error is not None:
+        return None, [file_error]
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -440,8 +666,8 @@ def _metadata_checks(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
                 errors.append(f"{COMPONENT_FILE} application.{key} invalid")
     database = meta.get("database")
     if isinstance(database, dict):
-        if database.get("mode") not in (db.DATA_MODE_LIVE, db.DATA_MODE_SIMULATED):
-            errors.append(f"{COMPONENT_FILE} database.mode invalid")
+        if database.get("mode") != db.DATA_MODE_SIMULATED:
+            errors.append(f"{COMPONENT_FILE} database.mode must be SIMULATED for WP-1 synthetic-only components")
         if str(database.get("schema_version")) != str(db.SCHEMA_VERSION):
             errors.append(f"{COMPONENT_FILE} database.schema_version invalid")
     verification = meta.get("verification")
@@ -467,7 +693,12 @@ def verify_component(
     expected_snapshot_id: str | None = None,
     expected_logical_snapshot_id: str | None = None,
 ) -> dict[str, Any]:
-    """Validate a component directory and all three authoritative files."""
+    """Validate a component directory and all three authoritative files.
+
+    Symlinks/junctions are rejected before enumerating, reading, hashing or
+    opening their targets. No parse/hash/SQLite operation is attempted when a
+    component directory or any entry is a link.
+    """
     component_dir = Path(component_dir)
     errors: list[str] = []
     result: dict[str, Any] = {
@@ -481,8 +712,19 @@ def verify_component(
         "metadata": None,
         "snapshot_verification": None,
     }
-    if not component_dir.is_dir():
+    if _is_link(component_dir):
+        errors.append("component directory is a symlink; refusing to follow")
+        return result
+    try:
+        st = os.lstat(os.fspath(component_dir))
+    except FileNotFoundError:
         errors.append("component directory missing")
+        return result
+    except OSError as exc:
+        errors.append(f"cannot inspect component directory: {exc}")
+        return result
+    if not stat.S_ISDIR(st.st_mode):
+        errors.append("component path is not a directory")
         return result
     try:
         children = list(component_dir.iterdir())
@@ -490,10 +732,25 @@ def verify_component(
     except OSError as exc:
         errors.append(f"cannot list component directory: {exc}")
         return result
-    if any(p.is_symlink() for p in children):
-        errors.append("component directory contains a symlink entry")
-    if any(p.name in AUTHORITATIVE_FILES and not p.is_file() for p in children):
-        errors.append("an authoritative component entry is not a regular file")
+    linked = sorted(p.name for p in children if _is_link(p))
+    if linked:
+        errors.append(f"component contains symlink entries; refusing to read: {linked}")
+        return result
+    non_regular = sorted(
+        p.name for p in children
+        if p.name in AUTHORITATIVE_FILES and not stat.S_ISREG(_lstat_mode(p) or 0)
+    )
+    if non_regular:
+        errors.append(f"authoritative component entries are not regular files: {non_regular}")
+        return result
+    for name in AUTHORITATIVE_FILES:
+        path = component_dir / name
+        if not _lexists(path):
+            continue
+        containment_error = _regular_file_error(path, name, component_dir)
+        if containment_error is not None:
+            errors.append(containment_error)
+            return result
     if entries != set(AUTHORITATIVE_FILES):
         missing = sorted(set(AUTHORITATIVE_FILES) - entries)
         extra = sorted(entries - set(AUTHORITATIVE_FILES))
@@ -505,7 +762,7 @@ def verify_component(
     errors.extend(checksum_errors)
     for name in (SNAPSHOT_FILE, COMPONENT_FILE):
         path = component_dir / name
-        if not path.is_file():
+        if not _lexists(path):
             continue
         try:
             actual = _sha256_file(path)
@@ -527,9 +784,9 @@ def verify_component(
             errors.append("component logical_snapshot_id does not match expected")
         snapshot_path = component_dir / SNAPSHOT_FILE
         snapshot_meta = meta.get("snapshot") or {}
-        if snapshot_path.is_file():
+        if _lexists(snapshot_path):
             try:
-                actual_size = snapshot_path.stat().st_size
+                actual_size = os.lstat(os.fspath(snapshot_path)).st_size
                 actual_hash = _sha256_file(snapshot_path)
                 result["snapshot_sha256"] = actual_hash
                 if snapshot_meta.get("bytes") != actual_size:
@@ -549,7 +806,7 @@ def verify_component(
                 errors.extend(f"snapshot: {e}" for e in sv["errors"])
         for key in (COMPONENT_FILE, CHECKSUM_FILE, SNAPSHOT_FILE):
             p = component_dir / key
-            if p.is_file():
+            if _regular_file_error(p, key, component_dir) is None:
                 try:
                     digest = _sha256_file(p)
                 except OSError:
@@ -565,42 +822,171 @@ def verify_component(
     return result
 
 
-def _existing_logical_bindings(root: Path) -> list[tuple[str, str, str]]:
-    """Return existing (logical_snapshot_id, snapshot_sha256, source) bindings."""
+def _valid_logical_binding(logical_id: Any, digest: Any) -> bool:
+    if not isinstance(logical_id, str) or not _ID_RE.match(logical_id):
+        return False
+    return isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+
+
+def _existing_logical_bindings(root: Path) -> dict[str, Any]:
+    """Return an explicit identity-inventory result.
+
+    Malformed, unreadable, symlinked or contradictory existing records make the
+    inventory incomplete. Callers must fail closed for new publication in that
+    case; this function never modifies or repairs existing evidence.
+    """
+    root = Path(root)
     paths = component_paths(root)
-    bindings: list[tuple[str, str, str]] = []
     database_dir = paths["database"]
-    if database_dir.is_dir():
-        for child in database_dir.iterdir():
-            if child.name.startswith(".") or not child.is_dir():
-                continue
-            try:
-                meta = json.loads((child / COMPONENT_FILE).read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if not isinstance(meta, dict):
-                continue
-            logical_id = meta.get("logical_snapshot_id")
-            snapshot_meta = meta.get("snapshot")
-            digest = snapshot_meta.get("sha256") if isinstance(snapshot_meta, dict) else None
-            if isinstance(logical_id, str) and isinstance(digest, str):
-                bindings.append((logical_id, digest, f"component:{child.name}"))
     receipts_dir = paths["receipts"]
-    if receipts_dir.is_dir():
-        for child in receipts_dir.iterdir():
-            if child.name.startswith(".") or not child.name.endswith(".json"):
+    errors: list[str] = []
+    conflicts: list[str] = []
+    bindings: list[dict[str, str]] = []
+    namespace_errors: list[str] = []
+
+    base_error = _path_namespace_error(paths["base"], "components")
+    if base_error is not None:
+        namespace_errors.append(base_error)
+        errors.append(base_error)
+        comp_safe = False
+        receipt_safe = False
+    else:
+        comp_ns_error = _path_namespace_error(database_dir, "components/database")
+        receipt_ns_error = _path_namespace_error(receipts_dir, "components/receipts")
+        comp_safe = comp_ns_error is None
+        receipt_safe = receipt_ns_error is None
+        if comp_ns_error is not None:
+            namespace_errors.append(comp_ns_error)
+            errors.append(comp_ns_error)
+        if receipt_ns_error is not None:
+            namespace_errors.append(receipt_ns_error)
+            errors.append(receipt_ns_error)
+
+    components: dict[str, dict[str, Any]] = {}
+    if comp_safe and _lexists(database_dir):
+        try:
+            children = sorted(database_dir.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            errors.append(f"cannot list components/database for identity inventory: {exc}")
+            children = []
+        for child in children:
+            if child.name.startswith("."):
                 continue
-            try:
-                receipt = json.loads(child.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            if _is_link(child):
+                errors.append(
+                    f"component entry {child.name!r} is a symlink; identity inventory is incomplete"
+                )
                 continue
-            if not isinstance(receipt, dict):
+            mode = _lstat_mode(child)
+            if mode is None or not stat.S_ISDIR(mode):
+                errors.append(
+                    f"component entry {child.name!r} is not a directory; identity inventory is incomplete"
+                )
+                continue
+            verification = verify_component(child, expected_snapshot_id=child.name)
+            if not verification["ok"]:
+                errors.append(
+                    f"component {child.name!r} is invalid or unreadable; identity inventory is incomplete: "
+                    + "; ".join(verification["errors"])
+                )
+                continue
+            logical_id = verification.get("logical_snapshot_id")
+            digest = verification.get("snapshot_sha256")
+            if not _valid_logical_binding(logical_id, digest):
+                errors.append(
+                    f"component {child.name!r} has no valid complete logical identity binding; inventory incomplete"
+                )
+                continue
+            components[child.name] = verification
+            bindings.append({
+                "logical_snapshot_id": logical_id,
+                "snapshot_sha256": digest,
+                "source": f"component:{child.name}",
+            })
+
+    if receipt_safe and _lexists(receipts_dir):
+        try:
+            children = sorted(receipts_dir.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            errors.append(f"cannot list components/receipts for identity inventory: {exc}")
+            children = []
+        for child in children:
+            if child.name.startswith("."):
+                continue
+            if not child.name.endswith(".json"):
+                errors.append(
+                    f"unexpected receipt namespace entry {child.name!r}; identity inventory is incomplete"
+                )
+                continue
+            snapshot_id = child.name[:-5]
+            receipt, status, parse_errors = _parse_receipt(child)
+            if status == "absent":
+                errors.append(
+                    f"receipt {child.name!r} disappeared during identity inventory; inventory is incomplete"
+                )
+                continue
+            if status != "parsed" or receipt is None:
+                errors.append(
+                    f"receipt {child.name!r} is unreadable or malformed; identity inventory is incomplete: "
+                    + "; ".join(parse_errors)
+                )
+                continue
+            record_errors = _receipt_semantic_errors(receipt)
+            if receipt.get("snapshot_id") != snapshot_id:
+                record_errors.append("receipt snapshot_id does not match canonical receipt filename")
+            if snapshot_id in components:
+                binding_errors = _receipt_binding_errors(receipt, snapshot_id, components[snapshot_id])
+                if receipt.get("publication_operation_result") == "FAILED":
+                    binding_errors.append("receipt reports publication failure but component is visible")
+                record_errors.extend(binding_errors)
+            elif (
+                receipt.get("publication_operation_result") == "SUCCEEDED"
+                and receipt.get("publication_evidence_state") == "PUBLICATION_OUTCOME_RECORDED"
+            ):
+                record_errors.append(
+                    "receipt reports publication success but expected component generation is missing"
+                )
+            if record_errors:
+                message = (
+                    f"receipt {child.name!r} contradicts component/identity evidence: "
+                    + "; ".join(record_errors)
+                )
+                conflicts.append(message)
+                errors.append(message)
                 continue
             logical_id = receipt.get("logical_snapshot_id")
             digest = receipt.get("snapshot_sha256")
-            if isinstance(logical_id, str) and isinstance(digest, str):
-                bindings.append((logical_id, digest, f"receipt:{child.name}"))
-    return bindings
+            if not _valid_logical_binding(logical_id, digest):
+                errors.append(
+                    f"receipt {child.name!r} has no valid complete logical identity binding; inventory incomplete"
+                )
+                continue
+            bindings.append({
+                "logical_snapshot_id": logical_id,
+                "snapshot_sha256": digest,
+                "source": f"receipt:{child.name}",
+            })
+
+    hash_conflicts = validate_logical_snapshot_identity([
+        {
+            "logical_snapshot_id": item["logical_snapshot_id"],
+            "snapshot_sha256": item["snapshot_sha256"],
+        }
+        for item in bindings
+    ])
+    for conflict in hash_conflicts:
+        if conflict not in conflicts:
+            conflicts.append(conflict)
+        if conflict not in errors:
+            errors.append(conflict)
+
+    return {
+        "complete": not errors,
+        "bindings": bindings,
+        "errors": errors,
+        "conflicts": conflicts,
+        "namespace_errors": namespace_errors,
+    }
 
 
 def validate_logical_snapshot_identity(entries: list[dict[str, Any]]) -> list[str]:
@@ -687,9 +1073,16 @@ def _receipt_required_fields() -> tuple[str, ...]:
 
 def _parse_receipt(path: Path) -> tuple[dict[str, Any] | None, str | None, list[str]]:
     """Return (receipt, status, errors); status is absent|malformed|parsed."""
-    if not path.exists():
+    path = Path(path)
+    if not _lexists(path):
         return None, "absent", []
-    if not path.is_file():
+    if _is_link(path):
+        return None, "malformed", ["receipt path is a symlink; refusing to follow"]
+    try:
+        st = os.lstat(os.fspath(path))
+    except OSError as exc:
+        return None, "malformed", [f"cannot inspect receipt: {exc}"]
+    if not stat.S_ISREG(st.st_mode):
         return None, "malformed", ["receipt path is not a regular file"]
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -724,6 +1117,16 @@ def _parse_receipt(path: Path) -> tuple[dict[str, Any] | None, str | None, list[
 
 def _receipt_semantic_errors(receipt: dict[str, Any]) -> list[str]:
     errors: list[str] = []
+    for field in ("snapshot_id", "logical_snapshot_id"):
+        value = receipt.get(field)
+        try:
+            _validate_id(value, field)
+        except ValueError:
+            errors.append(f"receipt {field} invalid")
+    for field in ("snapshot_sha256", "component_json_sha256", "checksums_sha256"):
+        value = receipt.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            errors.append(f"receipt {field} is not a valid SHA-256 digest")
     result = receipt.get("publication_operation_result")
     state = receipt.get("publication_evidence_state")
     if result in ("SUCCEEDED", "FAILED") and state != "PUBLICATION_OUTCOME_RECORDED":
@@ -786,7 +1189,16 @@ def _receipt_status(
     snapshot_id: str,
     component_verification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    path = component_paths(root)["receipts"] / f"{snapshot_id}.json"
+    paths = component_paths(root)
+    path = paths["receipts"] / f"{snapshot_id}.json"
+    namespace_errors = _namespace_errors(root, ("receipts",))
+    if namespace_errors:
+        return {
+            "status": "malformed",
+            "receipt_path": str(path),
+            "receipt": None,
+            "errors": list(namespace_errors),
+        }
     receipt, status, errors = _parse_receipt(path)
     if status != "parsed":
         return {"status": status, "receipt_path": str(path), "receipt": None, "errors": errors}
@@ -896,23 +1308,25 @@ def _build_receipt(
 
 
 def _write_receipt_no_overwrite(root: Path, receipt: dict[str, Any]) -> Path:
+    namespace_errors = _namespace_errors(root, ("receipts",))
+    if namespace_errors:
+        raise ComponentError("unsafe receipt namespace: " + "; ".join(namespace_errors))
     paths = component_paths(root)
     receipts_dir = paths["receipts"]
     receipts_dir.mkdir(parents=True, exist_ok=True)
     snapshot_id = _validate_id(receipt["snapshot_id"], "snapshot_id")
     canonical = receipts_dir / f"{snapshot_id}.json"
-    if canonical.exists():
+    if _lexists(canonical):
         raise ComponentError(f"receipt already exists: {canonical}")
+    data = _json_bytes(receipt)
     tmp = receipts_dir / f".tmp-{snapshot_id}-{uuid.uuid4().hex[:12]}.json"
     try:
-        _write_flushed(tmp, _json_bytes(receipt))
-        if _sha256_file(tmp) != _sha256_bytes(_json_bytes(receipt)):
+        _write_flushed(tmp, data)
+        if _sha256_file(tmp) != _sha256_bytes(data):
             raise ComponentError("receipt temporary file failed hash verification")
-        if canonical.exists():
-            raise ComponentError(f"receipt already exists: {canonical}")
-        os.rename(tmp, canonical)
+        _atomic_move_no_replace(tmp, canonical, "file")
     except Exception:
-        if tmp.exists():
+        if _lexists(tmp) and not _is_link(tmp):
             try:
                 tmp.unlink()
             except OSError:
@@ -935,14 +1349,45 @@ def publish_database_component(
     snapshot_id = _validate_id(snapshot_id or _new_id("snap"), "snapshot_id")
     logical_snapshot_id = _validate_id(logical_snapshot_id or _new_id("logical"), "logical_snapshot_id")
     _ensure_source_allowed(root, source_db)
+    namespace_errors = _namespace_errors(root, ("base", "database", "receipts", "locks"))
+    if namespace_errors:
+        raise ComponentError("unsafe component namespace: " + "; ".join(namespace_errors))
+    if not _atomic_no_replace_supported():
+        raise ComponentError(
+            "atomic no-replace component/receipt publication is not supported on this platform; "
+            "refusing to publish"
+        )
     paths = component_paths(root)
     database_dir = paths["database"]
+    receipts_dir = paths["receipts"]
     final_dir = database_dir / snapshot_id
+    canonical_receipt = receipts_dir / f"{snapshot_id}.json"
     lock_path = paths["locks"] / f"{snapshot_id}.lock"
     logical_lock_path = paths["locks"] / f"logical-{logical_snapshot_id}.lock"
     with _ComponentLock(lock_path), _ComponentLock(logical_lock_path):
-        if final_dir.exists():
+        # Preflight both final destinations before staging or Online Backup API.
+        if _lexists(final_dir):
             raise ComponentError(f"component target already exists: {final_dir}")
+        if _lexists(canonical_receipt):
+            raise ComponentError(
+                f"receipt target already exists for snapshot_id {snapshot_id!r}: {canonical_receipt}"
+            )
+        inventory = _existing_logical_bindings(root)
+        if not inventory["complete"]:
+            raise ComponentError(
+                "identity inventory is incomplete; refusing new publication until existing "
+                "component/receipt evidence is resolved: " + "; ".join(inventory["errors"])
+            )
+        existing_sources = [
+            item["source"] for item in inventory["bindings"]
+            if item["logical_snapshot_id"] == logical_snapshot_id
+        ]
+        if existing_sources:
+            raise ComponentError(
+                f"logical_snapshot_id {logical_snapshot_id!r} already exists in identity inventory "
+                f"({', '.join(existing_sources)}); every new capture requires a fresh "
+                "logical_snapshot_id"
+            )
         database_dir.mkdir(parents=True, exist_ok=True)
         staging = database_dir / f".staging-{snapshot_id}-{uuid.uuid4().hex[:12]}"
         try:
@@ -957,13 +1402,21 @@ def publish_database_component(
             if not verification["ok"]:
                 raise ComponentError("snapshot verification failed: " + "; ".join(verification["errors"]))
             snapshot_hash = _sha256_file(snapshot_path)
-            snapshot_size = snapshot_path.stat().st_size
-            for existing_logical, existing_hash, source in _existing_logical_bindings(root):
-                if existing_logical == logical_snapshot_id and existing_hash != snapshot_hash:
-                    raise ComponentError(
-                        f"logical_snapshot_id {logical_snapshot_id!r} is already bound to a "
-                        f"different snapshot hash by {source}"
-                    )
+            snapshot_size = os.lstat(os.fspath(snapshot_path)).st_size
+            inventory = _existing_logical_bindings(root)
+            if not inventory["complete"]:
+                raise ComponentError(
+                    "identity inventory became incomplete during capture; refusing publication: "
+                    + "; ".join(inventory["errors"])
+                )
+            if any(
+                item["logical_snapshot_id"] == logical_snapshot_id
+                for item in inventory["bindings"]
+            ):
+                raise ComponentError(
+                    f"logical_snapshot_id {logical_snapshot_id!r} was bound concurrently; "
+                    "every new capture requires a fresh logical_snapshot_id"
+                )
             metadata = _component_metadata(
                 snapshot_id=snapshot_id,
                 logical_snapshot_id=logical_snapshot_id,
@@ -985,8 +1438,8 @@ def publish_database_component(
             attempt_id = _new_id("attempt")
             publication_utc = _utc(now)
             try:
-                # Same-volume rename because staging and final are siblings under components/database.
-                os.rename(staging, final_dir)
+                # Same-volume atomic no-replace move; staging and final are siblings.
+                _atomic_move_no_replace(staging, final_dir, "directory")
             except OSError as exc:
                 failure_receipt_path: str | None = None
                 try:
@@ -1082,6 +1535,15 @@ def recover_component(root: Path, snapshot_id: str) -> dict[str, Any]:
     """Conservative receipt recovery without changing the immutable component."""
     root = Path(root)
     snapshot_id = _validate_id(snapshot_id, "snapshot_id")
+    namespace_errors = _namespace_errors(root, ("base", "database", "receipts", "locks"))
+    if namespace_errors:
+        return {
+            "snapshot_id": snapshot_id,
+            "content_valid": False,
+            "errors": list(namespace_errors),
+            "receipt_status": "UNSAFE_NAMESPACE",
+            "namespace_durability": NAMESPACE_DURABILITY,
+        }
     paths = component_paths(root)
     component_dir = paths["database"] / snapshot_id
     lock_path = paths["locks"] / f"{snapshot_id}.lock"
@@ -1204,7 +1666,11 @@ def recover_component(root: Path, snapshot_id: str) -> dict[str, Any]:
 
 
 def startup_scan(root: Path) -> dict[str, Any]:
-    """Read-only scan of visible components, receipts and abandoned staging."""
+    """Read-only scan of visible components, receipts and abandoned staging.
+
+    The scan never follows symlinks/junctions, never deletes or repairs
+    evidence, and reports incomplete identity inventory explicitly.
+    """
     root = Path(root)
     paths = component_paths(root)
     database_dir = paths["database"]
@@ -1214,20 +1680,91 @@ def startup_scan(root: Path) -> dict[str, Any]:
     absent: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     seen_component_ids: set[str] = set()
-    if database_dir.is_dir():
-        for child in sorted(database_dir.iterdir(), key=lambda p: p.name):
+    namespace_errors = _namespace_errors(root, ("base", "database", "receipts", "locks"))
+
+    base_error = _path_namespace_error(paths["base"], "components")
+    if base_error is not None:
+        db_namespace_error = base_error
+        receipts_namespace_error = base_error
+        db_safe = False
+        receipts_safe = False
+    else:
+        db_namespace_error = _path_namespace_error(database_dir, "components/database")
+        receipts_namespace_error = _path_namespace_error(receipts_dir, "components/receipts")
+        db_safe = db_namespace_error is None
+        receipts_safe = receipts_namespace_error is None
+
+    if db_safe and _lexists(database_dir):
+        try:
+            database_children = sorted(database_dir.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            namespace_errors.append(f"cannot list components/database: {exc}")
+            database_children = []
+        for child in database_children:
             if child.name.startswith(".staging-"):
                 staging.append({
                     "name": child.name, "path": str(child),
                     "classification": "INCOMPLETE_STAGING", "accepted_as_backup": False,
+                    "is_symlink": _is_link(child),
                 })
                 continue
-            if child.name.startswith(".") or not child.is_dir():
+            if child.name.startswith("."):
+                continue
+            mode = _lstat_mode(child)
+            if mode is None:
                 continue
             snapshot_id = child.name
+            if _is_link(child):
+                seen_component_ids.add(snapshot_id)
+                components.append({
+                    "snapshot_id": snapshot_id,
+                    "logical_snapshot_id": None,
+                    "snapshot_sha256": None,
+                    "component_path": str(child),
+                    "generation_visibility": "GENERATION_SYMLINK_REJECTED",
+                    "generation_visibility_state": "GENERATION_SYMLINK_REJECTED",
+                    "content_valid": False,
+                    "content_state": "CONTENT_INVALID",
+                    "errors": ["component directory is a symlink; refusing to follow"],
+                    "namespace_durability": NAMESPACE_DURABILITY,
+                    "namespace_durability_state": NAMESPACE_DURABILITY_STATE,
+                    "receipt_status": "NOT_INSPECTED_COMPONENT_SYMLINK",
+                    "restore_verified": False,
+                    "state": "COMPONENT_SYMLINK_REJECTED",
+                    "publication_history": "UNKNOWN_PUBLICATION_HISTORY",
+                })
+                continue
+            if not stat.S_ISDIR(mode):
+                seen_component_ids.add(snapshot_id)
+                components.append({
+                    "snapshot_id": snapshot_id,
+                    "logical_snapshot_id": None,
+                    "snapshot_sha256": None,
+                    "component_path": str(child),
+                    "generation_visibility": "GENERATION_ENTRY_INVALID",
+                    "generation_visibility_state": "GENERATION_ENTRY_INVALID",
+                    "content_valid": False,
+                    "content_state": "CONTENT_INVALID",
+                    "errors": ["component entry is not a regular directory"],
+                    "namespace_durability": NAMESPACE_DURABILITY,
+                    "namespace_durability_state": NAMESPACE_DURABILITY_STATE,
+                    "receipt_status": "NOT_INSPECTED_GENERATION_ENTRY_INVALID",
+                    "restore_verified": False,
+                    "state": "COMPONENT_ENTRY_INVALID",
+                    "publication_history": "UNKNOWN_PUBLICATION_HISTORY",
+                })
+                continue
             seen_component_ids.add(snapshot_id)
             verification = verify_component(child, expected_snapshot_id=snapshot_id)
-            receipt_info = _receipt_status(root, snapshot_id)
+            if receipts_safe:
+                receipt_info = _receipt_status(root, snapshot_id)
+            else:
+                receipt_info = {
+                    "status": "UNSAFE_NAMESPACE",
+                    "receipt_path": str(receipts_dir / f"{snapshot_id}.json"),
+                    "receipt": None,
+                    "errors": [receipts_namespace_error] if receipts_namespace_error else [],
+                }
             entry: dict[str, Any] = {
                 "snapshot_id": snapshot_id,
                 "logical_snapshot_id": verification.get("logical_snapshot_id"),
@@ -1288,20 +1825,32 @@ def startup_scan(root: Path) -> dict[str, Any]:
                     entry["state"] = "RECEIPT_CONFLICT"
                     entry["receipt_errors"] = receipt_info["errors"]
                     entry["publication_history"] = "UNKNOWN_PUBLICATION_HISTORY"
+                elif receipt_info["status"] == "UNSAFE_NAMESPACE":
+                    entry["receipt_status"] = "UNSAFE_NAMESPACE"
+                    entry["state"] = "RECEIPT_NAMESPACE_UNSAFE"
+                    entry["receipt_errors"] = receipt_info["errors"]
+                    entry["publication_history"] = "UNKNOWN_PUBLICATION_HISTORY"
                 else:
                     entry["receipt_status"] = "absent"
                     entry["publication_evidence_state"] = "NO_ATTEMPT_RECORD_SURVIVES"
                     entry["publication_history"] = "UNKNOWN_PUBLICATION_HISTORY"
             components.append(entry)
-    if receipts_dir.is_dir():
-        for child in sorted(receipts_dir.iterdir(), key=lambda p: p.name):
+
+    if receipts_safe and _lexists(receipts_dir):
+        try:
+            receipt_children = sorted(receipts_dir.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            namespace_errors.append(f"cannot list components/receipts: {exc}")
+            receipt_children = []
+        for child in receipt_children:
             if child.name.startswith(".tmp-"):
                 staging.append({
                     "name": child.name, "path": str(child),
                     "classification": "INCOMPLETE_RECEIPT_TMP", "accepted_as_backup": False,
+                    "is_symlink": _is_link(child),
                 })
                 continue
-            if not child.name.endswith(".json"):
+            if child.name.startswith(".") or not child.name.endswith(".json"):
                 continue
             snapshot_id = child.name[:-5]
             if snapshot_id in seen_component_ids:
@@ -1320,7 +1869,7 @@ def startup_scan(root: Path) -> dict[str, Any]:
                 "namespace_durability_state": NAMESPACE_DURABILITY_STATE,
                 "restore_verified": False,
             }
-            if status != "parsed":
+            if status != "parsed" or receipt is None:
                 item["receipt_status"] = "RECEIPT_MALFORMED"
                 item["state"] = "RECEIPT_MALFORMED"
                 item["publication_history"] = "UNKNOWN_PUBLICATION_HISTORY"
@@ -1361,6 +1910,7 @@ def startup_scan(root: Path) -> dict[str, Any]:
                 item["state"] = "NO_VISIBLE_GENERATION_PUBLICATION_HISTORY_UNKNOWN"
                 item["publication_history"] = "UNKNOWN_PUBLICATION_HISTORY"
             absent.append(item)
+
     identity_inputs = [
         {"logical_snapshot_id": c.get("logical_snapshot_id"), "snapshot_sha256": c.get("snapshot_sha256")}
         for c in components if c.get("content_valid")
@@ -1385,12 +1935,27 @@ def startup_scan(root: Path) -> dict[str, Any]:
                 entry["logical_identity_conflict"] = True
                 if entry.get("state") == "RESTART_VISIBLE_CONTENT_VALIDATED":
                     entry["state"] = "LOGICAL_IDENTITY_CONFLICT"
+
+    inventory = _existing_logical_bindings(root)
+    inventory_conflicts = list(inventory.get("conflicts", []))
+    for conflict in inventory_conflicts:
+        if conflict not in conflicts:
+            conflicts.append(conflict)
+    for collection in (components, absent):
+        for entry in collection:
+            if not inventory["complete"]:
+                entry["identity_inventory_incomplete"] = True
+
     return {
         "components": components,
         "absent_generations": absent,
         "missing_expected_generations": missing,
         "abandoned_staging": staging,
         "logical_identity_conflicts": conflicts,
+        "identity_inventory": inventory,
+        "identity_inventory_complete": inventory["complete"],
+        "identity_inventory_errors": inventory["errors"],
+        "namespace_errors": namespace_errors,
         "namespace_durability": NAMESPACE_DURABILITY,
         "namespace_durability_state": NAMESPACE_DURABILITY_STATE,
         "restore_verified": False,

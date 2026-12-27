@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -60,6 +61,46 @@ class BaseComponentTest(unittest.TestCase):
 
     def publish(self, **kwargs):
         return dc.publish_database_component(self.root, self.source, **kwargs)
+
+    def make_symlink(self, target: Path, link: Path, *, target_is_directory: bool = False) -> None:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        resolved = str(Path(target).resolve())
+        try:
+            os.symlink(resolved, str(link), target_is_directory=target_is_directory)
+            return
+        except (OSError, NotImplementedError) as exc:
+            symlink_error = exc
+        if target_is_directory and os.name == "nt":
+            try:
+                subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link), resolved],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return
+            except (OSError, subprocess.CalledProcessError):
+                pass
+        self.skipTest(f"symlink creation unavailable on this platform/environment: {symlink_error}")
+
+
+def rewrite_component_logical_id(root: Path, snapshot_id: str, new_logical_id: str) -> None:
+    """Test helper: create a self-consistent but forged component/receipt identity."""
+    component = root / "components" / "database" / snapshot_id
+    meta = json.loads((component / "component.json").read_text(encoding="utf-8"))
+    meta["logical_snapshot_id"] = new_logical_id
+    (component / "component.json").write_bytes(dc._json_bytes(meta))
+    (component / "checksums.sha256").write_bytes(dc._checksum_bytes(component))
+    check = dc.verify_component(component, expected_snapshot_id=snapshot_id)
+    assert check["ok"], check["errors"]
+    receipt_path = root / "components" / "receipts" / f"{snapshot_id}.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["logical_snapshot_id"] = new_logical_id
+    receipt["component_json_sha256"] = check["component_sha256"]
+    receipt["checksums_sha256"] = check["checksums_sha256"]
+    receipt["file_data_flush_evidence"][dc.COMPONENT_FILE]["sha256"] = check["component_sha256"]
+    receipt["file_data_flush_evidence"][dc.CHECKSUM_FILE]["sha256"] = check["checksums_sha256"]
+    receipt_path.write_bytes(dc._json_bytes(receipt))
 
 
 class SnapshotCreationTests(BaseComponentTest):
@@ -177,8 +218,9 @@ class SnapshotCreationTests(BaseComponentTest):
 
     def test_live_named_path_is_rejected_without_publishing(self) -> None:
         live_named = make_source(self.root / "work", name="live.sqlite3")
-        with self.assertRaises(dc.ComponentError):
-            dc.publish_database_component(self.root, live_named, snapshot_id="snap-live")
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                dc.publish_database_component(self.root, live_named, snapshot_id="snap-live")
         self.assertFalse((self.root / "components" / "database" / "snap-live").exists())
 
 
@@ -223,12 +265,12 @@ class MetadataAndHashTests(BaseComponentTest):
 
     def test_malformed_component_json_and_extra_file_are_rejected(self) -> None:
         result = self.publish(snapshot_id="snap-malformed-meta")
+        result2 = self.publish(snapshot_id="snap-extra")
         component = Path(result["component_path"])
         (component / "component.json").write_text("{not json", encoding="utf-8")
         check = dc.verify_component(component)
         self.assertFalse(check["ok"])
         self.assertTrue(any("cannot parse component.json" in e for e in check["errors"]))
-        result2 = self.publish(snapshot_id="snap-extra")
         component2 = Path(result2["component_path"])
         (component2 / "unexpected.txt").write_text("x", encoding="utf-8")
         check2 = dc.verify_component(component2)
@@ -260,30 +302,81 @@ class MetadataAndHashTests(BaseComponentTest):
         self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
         self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
 
-    def test_same_logical_snapshot_copy_preserves_identity(self) -> None:
-        first = self.publish(snapshot_id="snap-copy-1", logical_snapshot_id="logical-copy")
-        second = self.publish(snapshot_id="snap-copy-2", logical_snapshot_id="logical-copy")
+    def test_two_separate_captures_with_identical_source_get_distinct_logical_ids(self) -> None:
+        first = self.publish(snapshot_id="snap-copy-1")
+        second = self.publish(snapshot_id="snap-copy-2")
         v1 = dc.verify_component(Path(first["component_path"]))
         v2 = dc.verify_component(Path(second["component_path"]))
         self.assertTrue(v1["ok"] and v2["ok"])
-        self.assertEqual(v1["logical_snapshot_id"], v2["logical_snapshot_id"])
-        self.assertEqual(v1["snapshot_sha256"], v2["snapshot_sha256"])
+        self.assertNotEqual(v1["logical_snapshot_id"], v2["logical_snapshot_id"])
+        self.assertEqual(v1["logical_snapshot_id"], first["logical_snapshot_id"])
+        self.assertEqual(v2["logical_snapshot_id"], second["logical_snapshot_id"])
+        self.assertNotEqual(first["logical_snapshot_id"], second["logical_snapshot_id"])
         scan = dc.startup_scan(self.root)
         self.assertEqual(scan["logical_identity_conflicts"], [])
         self.assertEqual(len(scan["components"]), 2)
         self.assertFalse(any(c.get("logical_identity_conflict") for c in scan["components"]))
 
-    def test_same_logical_id_with_different_hash_is_rejected(self) -> None:
+    def test_filesystem_copy_of_immutable_component_preserves_identity(self) -> None:
+        first = self.publish(snapshot_id="snap-original")
+        original_component = Path(first["component_path"])
+        original_receipt = Path(first["receipt_path"])
+        original_snapshot_hash = sha256_file(original_component / dc.SNAPSHOT_FILE)
+        original_meta_hash = sha256_file(original_component / dc.COMPONENT_FILE)
+        original_receipt_bytes = original_receipt.read_bytes()
+        original_meta = json.loads((original_component / dc.COMPONENT_FILE).read_text(encoding="utf-8"))
+
+        copy_root = self.root / "copied-root"
+        shutil.copytree(self.root / "components", copy_root / "components")
+        copied_component = copy_root / "components" / "database" / "snap-original"
+        copied_receipt = copy_root / "components" / "receipts" / "snap-original.json"
+
+        original_check = dc.verify_component(original_component, expected_snapshot_id="snap-original")
+        copied_check = dc.verify_component(copied_component, expected_snapshot_id="snap-original")
+        self.assertTrue(original_check["ok"] and copied_check["ok"])
+        self.assertEqual(copied_check["logical_snapshot_id"], original_check["logical_snapshot_id"])
+        self.assertEqual(copied_check["snapshot_sha256"], original_check["snapshot_sha256"])
+        self.assertEqual(copied_check["snapshot_sha256"], original_snapshot_hash)
+        self.assertEqual(copied_check["metadata"]["source_identity"], original_meta["source_identity"])
+        self.assertEqual(sha256_file(copied_component / dc.COMPONENT_FILE), original_meta_hash)
+        self.assertEqual(copied_receipt.read_bytes(), original_receipt_bytes)
+        copied_scan = dc.startup_scan(copy_root)
+        self.assertTrue(copied_scan["identity_inventory_complete"])
+        self.assertEqual(copied_scan["components"][0]["logical_snapshot_id"], original_check["logical_snapshot_id"])
+        self.assertEqual(copied_scan["components"][0]["snapshot_sha256"], original_snapshot_hash)
+
+    def test_reusing_existing_logical_id_for_new_capture_is_rejected(self) -> None:
+        first = self.publish(snapshot_id="snap-id-reuse")
+        with mock.patch.object(dc, "_create_snapshot") as create_snapshot, mock.patch.object(
+            dc, "_atomic_move_no_replace"
+        ) as move:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(
+                    snapshot_id="snap-id-reuse-new",
+                    logical_snapshot_id=first["logical_snapshot_id"],
+                )
+        create_snapshot.assert_not_called()
+        move.assert_not_called()
+        self.assertFalse((self.root / "components" / "database" / "snap-id-reuse-new").exists())
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+        self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
+
+    def test_same_logical_id_with_different_hash_is_identity_conflict(self) -> None:
         first = self.publish(snapshot_id="snap-id-1", logical_snapshot_id="logical-conflict")
         conn = db.connect(self.source, mode=db.MODE_SIMULATED)
         add_cycle(conn, "extra-row-changes-image")
         conn.commit()
         conn.close()
-        with self.assertRaises(dc.ComponentError):
-            self.publish(snapshot_id="snap-id-2", logical_snapshot_id="logical-conflict")
-        self.assertFalse((self.root / "components" / "database" / "snap-id-2").exists())
-        self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
-        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+        self.publish(snapshot_id="snap-id-2")
+        rewrite_component_logical_id(self.root, "snap-id-2", "logical-conflict")
+        v1 = dc.verify_component(Path(first["component_path"]))
+        v2 = dc.verify_component(self.root / "components" / "database" / "snap-id-2")
+        self.assertTrue(v1["ok"] and v2["ok"])
+        self.assertNotEqual(v1["snapshot_sha256"], v2["snapshot_sha256"])
+        scan = dc.startup_scan(self.root)
+        self.assertTrue(scan["logical_identity_conflicts"])
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(all(c.get("logical_identity_conflict") for c in scan["components"]))
         self.assertTrue(
             dc.validate_logical_snapshot_identity([
                 {"logical_snapshot_id": "logical-x", "snapshot_sha256": "a" * 64},
@@ -294,21 +387,25 @@ class MetadataAndHashTests(BaseComponentTest):
 
 class StagingAndPublicationTests(BaseComponentTest):
     def test_staging_and_final_are_same_volume_siblings(self) -> None:
-        real_rename = os.rename
-        observed: list[tuple[Path, Path]] = []
+        real_move = dc._atomic_move_no_replace
+        observed: list[tuple[Path, Path, str]] = []
 
-        def recording_rename(src, dst):
-            observed.append((Path(src), Path(dst)))
-            return real_rename(src, dst)
+        def recording_move(src, dst, kind):
+            observed.append((Path(src), Path(dst), kind))
+            return real_move(src, dst, kind)
 
-        with mock.patch.object(dc.os, "rename", side_effect=recording_rename):
+        with mock.patch.object(dc, "_atomic_move_no_replace", side_effect=recording_move):
             result = self.publish(snapshot_id="snap-rename")
         self.assertTrue(result["content_valid"])
-        component_renames = [(s, d) for s, d in observed if d.name == "snap-rename"]
-        self.assertEqual(len(component_renames), 1)
-        src, dst = component_renames[0]
+        component_moves = [(s, d, k) for s, d, k in observed if d.name == "snap-rename"]
+        self.assertEqual(len(component_moves), 1)
+        src, dst, kind = component_moves[0]
+        self.assertEqual(kind, "directory")
         self.assertEqual(src.parent, dst.parent)
         self.assertEqual(src.name.startswith(".staging-"), True)
+        receipt_moves = [(s, d, k) for s, d, k in observed if k == "file"]
+        self.assertEqual(len(receipt_moves), 1)
+        self.assertEqual(receipt_moves[0][0].parent, receipt_moves[0][1].parent)
 
     def test_concurrent_job_lock_collision(self) -> None:
         lock_path = dc.component_paths(self.root)["locks"] / "snap-lock.lock"
@@ -319,15 +416,15 @@ class StagingAndPublicationTests(BaseComponentTest):
         self.assertFalse((self.root / "components" / "database" / "snap-lock").exists())
 
     def test_publication_failure_before_visibility_is_recorded(self) -> None:
-        real_rename = os.rename
+        real_move = dc._atomic_move_no_replace
         final = self.root / "components" / "database" / "snap-fail"
 
-        def fail_component_rename(src, dst):
+        def fail_component_move(src, dst, kind):
             if Path(dst) == final:
                 raise OSError("injected publication failure")
-            return real_rename(src, dst)
+            return real_move(src, dst, kind)
 
-        with mock.patch.object(dc.os, "rename", side_effect=fail_component_rename):
+        with mock.patch.object(dc, "_atomic_move_no_replace", side_effect=fail_component_move):
             with self.assertRaises(dc.PublicationError) as ctx:
                 self.publish(snapshot_id="snap-fail")
         self.assertFalse(final.exists())
@@ -470,15 +567,15 @@ class ReceiptTests(BaseComponentTest):
         self.assertFalse(entry["restore_verified"])
 
     def test_failure_receipt_without_component_is_not_missing_published_generation(self) -> None:
-        real_rename = os.rename
+        real_move = dc._atomic_move_no_replace
         final = self.root / "components" / "database" / "snap-failed-absent"
 
-        def fail_component_rename(src, dst):
+        def fail_component_move(src, dst, kind):
             if Path(dst) == final:
                 raise OSError("injected failure")
-            return real_rename(src, dst)
+            return real_move(src, dst, kind)
 
-        with mock.patch.object(dc.os, "rename", side_effect=fail_component_rename):
+        with mock.patch.object(dc, "_atomic_move_no_replace", side_effect=fail_component_move):
             with self.assertRaises(dc.PublicationError):
                 self.publish(snapshot_id="snap-failed-absent")
         scan = dc.startup_scan(self.root)
@@ -604,6 +701,445 @@ class RecoveryTests(BaseComponentTest):
         after = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*"))
         self.assertEqual(before, after)
         self.assertTrue(marker.is_file())
+
+
+class SymlinkSafetyTests(BaseComponentTest):
+    def test_component_directory_symlink_is_rejected_without_traversal(self) -> None:
+        outside = self.root / "outside-generation"
+        outside.mkdir(parents=True)
+        sentinel = outside / "sentinel.txt"
+        sentinel.write_text("do-not-read", encoding="utf-8")
+        link = self.root / "components" / "database" / "snap-symlink-dir"
+        self.make_symlink(outside, link, target_is_directory=True)
+        with mock.patch.object(dc, "_metadata_checks", side_effect=AssertionError("metadata read")), \
+                mock.patch.object(dc, "_parse_checksums", side_effect=AssertionError("checksum read")), \
+                mock.patch.object(dc, "_sha256_file", side_effect=AssertionError("file hashed")):
+            check = dc.verify_component(link)
+        self.assertFalse(check["ok"])
+        self.assertTrue(any("symlink" in e for e in check["errors"]))
+        self.assertIsNone(check["metadata"])
+        self.assertIsNone(check["snapshot_sha256"])
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "do-not-read")
+        self.assertTrue(dc._is_link(link))
+
+        with mock.patch.object(dc, "verify_component", side_effect=AssertionError("traversed symlink")):
+            scan = dc.startup_scan(self.root)
+        self.assertEqual(len(scan["components"]), 1)
+        entry = scan["components"][0]
+        self.assertEqual(entry["state"], "COMPONENT_SYMLINK_REJECTED")
+        self.assertFalse(entry["content_valid"])
+        self.assertTrue(any("symlink" in e for e in entry["errors"]))
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "do-not-read")
+        self.assertTrue(dc._is_link(link))
+
+    def test_snapshot_symlink_is_rejected_without_hashing_or_opening_target(self) -> None:
+        result = self.publish(snapshot_id="snap-symlink-snapshot")
+        component = Path(result["component_path"])
+        external = self.root / "outside-snapshot.sqlite3"
+        shutil.copy2(component / dc.SNAPSHOT_FILE, external)
+        target_bytes = external.read_bytes()
+        snapshot_path = component / dc.SNAPSHOT_FILE
+        snapshot_path.unlink()
+        self.make_symlink(external, snapshot_path)
+        with mock.patch.object(dc, "_sha256_file", side_effect=AssertionError("hashed symlink target")), \
+                mock.patch.object(dc, "verify_snapshot", side_effect=AssertionError("opened symlink target")):
+            check = dc.verify_component(component)
+        self.assertFalse(check["ok"])
+        self.assertTrue(any("symlink" in e for e in check["errors"]))
+        self.assertIsNone(check["snapshot_sha256"])
+        self.assertIsNone(check["snapshot_verification"])
+        with mock.patch.object(dc.sqlite3, "connect", side_effect=AssertionError("SQLite opened symlink")):
+            direct = dc.verify_snapshot(snapshot_path)
+        self.assertFalse(direct["ok"])
+        self.assertTrue(any("symlink" in e for e in direct["errors"]))
+        self.assertEqual(external.read_bytes(), target_bytes)
+        self.assertTrue(snapshot_path.is_symlink())
+
+    def test_component_json_symlink_is_rejected_without_reading_target(self) -> None:
+        result = self.publish(snapshot_id="snap-symlink-meta")
+        component = Path(result["component_path"])
+        external = self.root / "outside-component.json"
+        shutil.copy2(component / dc.COMPONENT_FILE, external)
+        target_bytes = external.read_bytes()
+        meta_path = component / dc.COMPONENT_FILE
+        meta_path.unlink()
+        self.make_symlink(external, meta_path)
+        with mock.patch.object(dc, "_metadata_checks", side_effect=AssertionError("parsed symlink target")), \
+                mock.patch.object(dc, "_sha256_file", side_effect=AssertionError("hashed symlink target")):
+            check = dc.verify_component(component)
+        self.assertFalse(check["ok"])
+        self.assertTrue(any("symlink" in e for e in check["errors"]))
+        self.assertIsNone(check["metadata"])
+        self.assertEqual(external.read_bytes(), target_bytes)
+        self.assertTrue(meta_path.is_symlink())
+
+    def test_checksums_symlink_is_rejected_without_reading_target(self) -> None:
+        result = self.publish(snapshot_id="snap-symlink-checksums")
+        component = Path(result["component_path"])
+        external = self.root / "outside-checksums.sha256"
+        shutil.copy2(component / dc.CHECKSUM_FILE, external)
+        target_bytes = external.read_bytes()
+        checksum_path = component / dc.CHECKSUM_FILE
+        checksum_path.unlink()
+        self.make_symlink(external, checksum_path)
+        with mock.patch.object(dc, "_parse_checksums", side_effect=AssertionError("parsed symlink target")), \
+                mock.patch.object(dc, "_sha256_file", side_effect=AssertionError("hashed symlink target")):
+            check = dc.verify_component(component)
+        self.assertFalse(check["ok"])
+        self.assertTrue(any("symlink" in e for e in check["errors"]))
+        self.assertEqual(external.read_bytes(), target_bytes)
+        self.assertTrue(checksum_path.is_symlink())
+
+    def test_receipt_symlink_is_rejected_without_parsing_target(self) -> None:
+        result = self.publish(snapshot_id="snap-symlink-receipt")
+        receipt_path = Path(result["receipt_path"])
+        external = self.root / "outside-receipt.json"
+        shutil.copy2(receipt_path, external)
+        target_bytes = external.read_bytes()
+        receipt_path.unlink()
+        self.make_symlink(external, receipt_path)
+        with mock.patch.object(dc.json, "loads", side_effect=AssertionError("parsed symlink target")):
+            receipt, status, errors = dc._parse_receipt(receipt_path)
+        self.assertIsNone(receipt)
+        self.assertEqual(status, "malformed")
+        self.assertTrue(any("symlink" in e for e in errors))
+        recovery = dc.recover_component(self.root, "snap-symlink-receipt")
+        self.assertEqual(recovery["receipt_status"], "RECEIPT_MALFORMED")
+        self.assertTrue(recovery["receipt_preserved"])
+        scan = dc.startup_scan(self.root)
+        self.assertEqual(scan["components"][0]["state"], "RECEIPT_MALFORMED")
+        self.assertTrue(receipt_path.is_symlink())
+        self.assertEqual(external.read_bytes(), target_bytes)
+
+    def test_symlinked_namespace_directory_is_reported_without_traversal(self) -> None:
+        outside = self.root / "outside-database"
+        outside.mkdir(parents=True)
+        sentinel = outside / "sentinel.txt"
+        sentinel.write_text("outside-untouched", encoding="utf-8")
+        (self.root / "components").mkdir(parents=True, exist_ok=True)
+        link = self.root / "components" / "database"
+        self.make_symlink(outside, link, target_is_directory=True)
+        with mock.patch.object(dc, "verify_component", side_effect=AssertionError("traversed namespace")):
+            scan = dc.startup_scan(self.root)
+        self.assertEqual(scan["components"], [])
+        self.assertTrue(any("components/database" in e and "symlink" in e for e in scan["namespace_errors"]))
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(any("components/database" in e and "symlink" in e for e in scan["identity_inventory_errors"]))
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "outside-untouched")
+        self.assertTrue(dc._is_link(link))
+
+    def test_publish_rejects_symlinked_namespace_directory(self) -> None:
+        outside = self.root / "outside-receipts"
+        outside.mkdir(parents=True)
+        (self.root / "components").mkdir(parents=True, exist_ok=True)
+        link = self.root / "components" / "receipts"
+        self.make_symlink(outside, link, target_is_directory=True)
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-namespace-link")
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertTrue(dc._is_link(link))
+
+
+class NoOverwriteAndReceiptCollisionTests(BaseComponentTest):
+    def fail_publication(self, snapshot_id: str) -> Path:
+        real_move = dc._atomic_move_no_replace
+        final = self.root / "components" / "database" / snapshot_id
+
+        def fail_component_move(src, dst, kind):
+            if kind == "directory" and Path(dst) == final:
+                raise OSError("injected publication failure")
+            return real_move(src, dst, kind)
+
+        with mock.patch.object(dc, "_atomic_move_no_replace", side_effect=fail_component_move):
+            with self.assertRaises(dc.PublicationError):
+                self.publish(snapshot_id=snapshot_id)
+        return self.root / "components" / "receipts" / f"{snapshot_id}.json"
+
+    def test_failed_publication_receipt_persists_and_same_id_retry_is_rejected(self) -> None:
+        receipt_path = self.fail_publication("snap-retry-same")
+        receipt_bytes = receipt_path.read_bytes()
+        with mock.patch.object(dc, "_create_snapshot") as create_snapshot, \
+                mock.patch.object(dc, "_atomic_move_no_replace") as move:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-retry-same")
+        create_snapshot.assert_not_called()
+        move.assert_not_called()
+        self.assertEqual(receipt_path.read_bytes(), receipt_bytes)
+        self.assertFalse((self.root / "components" / "database" / "snap-retry-same").exists())
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+
+    def test_retry_with_new_snapshot_id_preserves_old_failure_record(self) -> None:
+        old_receipt = self.fail_publication("snap-failed-old")
+        old_bytes = old_receipt.read_bytes()
+        result = self.publish(snapshot_id="snap-failed-old-retry")
+        self.assertTrue(result["content_valid"])
+        self.assertEqual(old_receipt.read_bytes(), old_bytes)
+        self.assertNotEqual(Path(result["receipt_path"]).read_bytes(), old_bytes)
+        old_data = json.loads(old_bytes)
+        self.assertEqual(old_data["publication_operation_result"], "FAILED")
+        self.assertEqual(old_data["snapshot_id"], "snap-failed-old")
+        new_data = json.loads(Path(result["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(new_data["publication_operation_result"], "SUCCEEDED")
+        self.assertNotEqual(new_data["logical_snapshot_id"], old_data["logical_snapshot_id"])
+
+    def test_concurrent_component_destination_creation_is_not_overwritten(self) -> None:
+        final = self.root / "components" / "database" / "snap-race-component"
+        real_metadata = dc._component_metadata
+
+        def create_competing_destination(*args, **kwargs):
+            metadata = real_metadata(*args, **kwargs)
+            final.mkdir(parents=True, exist_ok=True)
+            (final / "competitor.txt").write_text("competing-directory", encoding="utf-8")
+            return metadata
+
+        with mock.patch.object(dc, "_component_metadata", side_effect=create_competing_destination):
+            with self.assertRaises(dc.PublicationError):
+                self.publish(snapshot_id="snap-race-component")
+        self.assertEqual((final / "competitor.txt").read_text(encoding="utf-8"), "competing-directory")
+        self.assertEqual(sorted(p.name for p in final.iterdir()), ["competitor.txt"])
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+
+    def test_concurrent_empty_component_destination_is_not_overwritten(self) -> None:
+        final = self.root / "components" / "database" / "snap-race-empty-component"
+        real_metadata = dc._component_metadata
+
+        def create_competing_empty_destination(*args, **kwargs):
+            metadata = real_metadata(*args, **kwargs)
+            final.mkdir(parents=True, exist_ok=False)
+            return metadata
+
+        with mock.patch.object(dc, "_component_metadata", side_effect=create_competing_empty_destination):
+            with self.assertRaises(dc.PublicationError):
+                self.publish(snapshot_id="snap-race-empty-component")
+        self.assertTrue(final.is_dir())
+        self.assertEqual(list(final.iterdir()), [])
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+
+    def test_receipt_no_replace_direct_existing_and_race_cases(self) -> None:
+        paths = dc.component_paths(self.root)
+        receipts_dir = paths["receipts"]
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        existing = receipts_dir / "snap-receipt-existing.json"
+        existing.write_bytes(b"existing-receipt-bytes")
+        with self.assertRaises(dc.ComponentError):
+            dc._write_receipt_no_overwrite(self.root, {"snapshot_id": "snap-receipt-existing"})
+        self.assertEqual(existing.read_bytes(), b"existing-receipt-bytes")
+        self.assertEqual(list(receipts_dir.glob(".tmp-*")), [])
+
+        race_target = receipts_dir / "snap-receipt-race.json"
+        real_move = dc._atomic_move_no_replace
+
+        def race_file_move(src, dst, kind):
+            if kind == "file" and Path(dst) == race_target:
+                race_target.write_bytes(b"competing-receipt-bytes")
+            return real_move(src, dst, kind)
+
+        with mock.patch.object(dc, "_atomic_move_no_replace", side_effect=race_file_move):
+            with self.assertRaises((dc.ComponentError, FileExistsError, OSError)):
+                dc._write_receipt_no_overwrite(self.root, {"snapshot_id": "snap-receipt-race"})
+        self.assertEqual(race_target.read_bytes(), b"competing-receipt-bytes")
+        self.assertEqual(list(receipts_dir.glob(".tmp-*")), [])
+
+    def test_publish_receipt_race_after_component_move_preserves_competitor(self) -> None:
+        canonical = self.root / "components" / "receipts" / "snap-receipt-race-publish.json"
+        real_build = dc._build_receipt
+
+        def competing_receipt_build(*args, **kwargs):
+            receipt = real_build(*args, **kwargs)
+            if kwargs.get("operation_result") == "SUCCEEDED":
+                canonical.parent.mkdir(parents=True, exist_ok=True)
+                canonical.write_bytes(b"competing-publish-receipt")
+            return receipt
+
+        with mock.patch.object(dc, "_build_receipt", side_effect=competing_receipt_build):
+            result = self.publish(snapshot_id="snap-receipt-race-publish")
+        self.assertTrue(result["content_valid"])
+        self.assertEqual(result["generation_visibility"], "GENERATION_VISIBLE")
+        self.assertIsNone(result["receipt_path"])
+        self.assertEqual(result["publication_evidence_state"], "ATTEMPT_RECORDED_OUTCOME_UNKNOWN")
+        self.assertEqual(canonical.read_bytes(), b"competing-publish-receipt")
+        self.assertTrue(dc.verify_component(Path(result["component_path"]))["ok"])
+        self.assertEqual(list(canonical.parent.glob(".tmp-*")), [])
+
+    def test_unsupported_atomic_no_replace_fails_closed_before_capture(self) -> None:
+        with mock.patch.object(dc, "_atomic_no_replace_supported", return_value=False), \
+                mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-unsupported-atomic")
+        self.assertFalse((self.root / "components" / "database" / "snap-unsupported-atomic").exists())
+
+
+class IdentityInventoryTests(BaseComponentTest):
+    def test_malformed_component_json_blocks_new_publication(self) -> None:
+        first = self.publish(snapshot_id="snap-malformed-inventory", logical_snapshot_id="logical-malformed")
+        component = Path(first["component_path"])
+        (component / dc.COMPONENT_FILE).write_bytes(b"{malformed")
+        malformed_bytes = (component / dc.COMPONENT_FILE).read_bytes()
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-malformed", logical_snapshot_id="logical-malformed")
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-malformed-fresh")
+        self.assertEqual((component / dc.COMPONENT_FILE).read_bytes(), malformed_bytes)
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory_errors"])
+        self.assertTrue(any("malformed-inventory" in e for e in scan["identity_inventory_errors"]))
+        self.assertTrue(scan["components"][0]["identity_inventory_incomplete"])
+
+    def test_unreadable_receipt_marks_identity_inventory_incomplete(self) -> None:
+        first = self.publish(snapshot_id="snap-unreadable-receipt")
+        receipt_path = Path(first["receipt_path"])
+        receipt_path.unlink()
+        receipt_path.mkdir()
+        marker = receipt_path / "marker.txt"
+        marker.write_text("preserve", encoding="utf-8")
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-unreadable-receipt")
+        self.assertEqual(marker.read_text(encoding="utf-8"), "preserve")
+        self.assertTrue(receipt_path.is_dir())
+        self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(any("unreadable" in e or "malformed" in e for e in scan["identity_inventory_errors"]))
+        self.assertEqual(scan["components"][0]["state"], "RECEIPT_MALFORMED")
+        self.assertTrue(scan["components"][0]["identity_inventory_incomplete"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission-based unreadability check")
+    def test_permission_unreadable_receipt_marks_inventory_incomplete_posix(self) -> None:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read chmod-000 files")
+        first = self.publish(snapshot_id="snap-unreadable-perm")
+        receipt_path = Path(first["receipt_path"])
+        receipt_path.chmod(0)
+        try:
+            scan = dc.startup_scan(self.root)
+            self.assertFalse(scan["identity_inventory_complete"])
+            self.assertTrue(scan["identity_inventory_errors"])
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-unreadable-perm")
+        finally:
+            receipt_path.chmod(0o600)
+
+    def test_contradictory_component_receipt_bindings_block_publication(self) -> None:
+        first = self.publish(snapshot_id="snap-contradiction")
+        receipt_path = Path(first["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["logical_snapshot_id"] = "logical-contradicts-component"
+        receipt_path.write_bytes(dc._json_bytes(receipt))
+        before = receipt_path.read_bytes()
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-contradiction")
+        self.assertEqual(receipt_path.read_bytes(), before)
+        self.assertTrue(dc.verify_component(Path(first["component_path"]))["ok"])
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory"]["conflicts"])
+        self.assertEqual(scan["components"][0]["state"], "RECEIPT_CONFLICT")
+        self.assertTrue(scan["components"][0]["identity_inventory_incomplete"])
+
+    def test_receipt_reporting_success_without_component_blocks_publication(self) -> None:
+        first = self.publish(snapshot_id="snap-receipt-success-missing")
+        receipt_path = Path(first["receipt_path"])
+        receipt_bytes = receipt_path.read_bytes()
+        shutil.rmtree(Path(first["component_path"]))
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-success-missing")
+        self.assertEqual(receipt_path.read_bytes(), receipt_bytes)
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory"]["conflicts"])
+        self.assertTrue(any("missing" in e for e in scan["identity_inventory_errors"]))
+        self.assertEqual(len(scan["missing_expected_generations"]), 1)
+
+    def test_malformed_logical_binding_in_receipt_marks_inventory_incomplete(self) -> None:
+        first = self.publish(snapshot_id="snap-broken-receipt-binding")
+        receipt_path = Path(first["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["logical_snapshot_id"] = "../not-a-valid-logical-id"
+        receipt_path.write_bytes(dc._json_bytes(receipt))
+        before = receipt_path.read_bytes()
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")):
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-broken-receipt-binding")
+        self.assertEqual(receipt_path.read_bytes(), before)
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        self.assertTrue(scan["identity_inventory"]["conflicts"])
+        self.assertEqual(scan["components"][0]["state"], "RECEIPT_CONFLICT")
+        self.assertTrue(scan["components"][0]["identity_inventory_incomplete"])
+
+    def test_valid_unrelated_component_permits_fresh_id_publication(self) -> None:
+        first = self.publish(snapshot_id="snap-valid-a", logical_snapshot_id="logical-valid-a")
+        second = self.publish(snapshot_id="snap-valid-b")
+        self.assertTrue(first["content_valid"] and second["content_valid"])
+        self.assertNotEqual(first["logical_snapshot_id"], second["logical_snapshot_id"])
+        self.assertNotEqual(second["logical_snapshot_id"], "logical-valid-a")
+        scan = dc.startup_scan(self.root)
+        self.assertTrue(scan["identity_inventory_complete"])
+        self.assertEqual(scan["identity_inventory_errors"], [])
+        self.assertEqual(len(scan["components"]), 2)
+
+
+class SourceEligibilityTests(BaseComponentTest):
+    def assert_rejected_before_backup(self, source: Path, snapshot_id: str, expected_message: str) -> None:
+        final = self.root / "components" / "database" / snapshot_id
+        with mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                dc.publish_database_component(self.root, source, snapshot_id=snapshot_id)
+        self.assertIn(expected_message, str(ctx.exception))
+        backup.assert_not_called()
+        self.assertFalse(final.exists())
+        self.assertEqual(list((self.root / "components" / "database").glob(".staging-*")), [])
+        self.assertFalse(list(self.root.rglob("snapshot.sqlite3")))
+
+    def test_synthetic_live_labelled_alternate_filename_rejected_before_backup(self) -> None:
+        source = self.root / "work" / "alternate-live-labelled.sqlite3"
+        conn = db.connect(source, mode=db.MODE_LIVE)
+        add_cycle(conn, "synthetic-live-label-rejection-only")
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.commit()
+        conn.close()
+        self.assert_rejected_before_backup(source, "snap-live-labelled", "labelled LIVE")
+        verification = dc.verify_snapshot(source)
+        self.assertFalse(verification["ok"])
+        self.assertTrue(any("not SIMULATED" in e for e in verification["errors"]))
+
+    def test_missing_mode_rejected_before_backup(self) -> None:
+        source = make_source(self.root / "work", name="missing-mode.sqlite3")
+        conn = sqlite3.connect(source)
+        conn.execute("DELETE FROM meta WHERE key = 'mode'")
+        conn.commit()
+        conn.close()
+        self.assert_rejected_before_backup(source, "snap-missing-mode", "missing meta.mode")
+
+    def test_invalid_modes_rejected_before_backup(self) -> None:
+        for index, invalid in enumerate(("UNKNOWN", "SIMULATED ", "simulated", "")):
+            with self.subTest(mode=invalid):
+                source = make_source(self.root / "work", name=f"invalid-mode-{index}.sqlite3")
+                conn = sqlite3.connect(source)
+                conn.execute("UPDATE meta SET value = ? WHERE key = 'mode'", (invalid,))
+                conn.commit()
+                conn.close()
+                self.assert_rejected_before_backup(
+                    source,
+                    f"snap-invalid-mode-{index}",
+                    "refusing source database",
+                )
+
+    def test_malformed_source_metadata_rejected_before_backup(self) -> None:
+        source = make_source(self.root / "work", name="no-meta-table.sqlite3")
+        conn = sqlite3.connect(source)
+        conn.execute("DROP TABLE meta")
+        conn.commit()
+        conn.close()
+        self.assert_rejected_before_backup(source, "snap-no-meta", "metadata cannot be read")
 
 
 class WindowsDurabilityClaimTests(BaseComponentTest):
