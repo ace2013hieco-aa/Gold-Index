@@ -371,7 +371,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     438 pytest tests (plus 124 subtests; 253 unittest cases)
+├─ tests/                     458 pytest tests (plus 175 subtests; 273 unittest cases)
 ├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, live_inventory.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md, charting-workspace.md
 ├─ data-sources/              source-register.md
