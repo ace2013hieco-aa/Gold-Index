@@ -3,8 +3,9 @@
 **Date:** 2026-12-27
 **Type:** Read-only assessment and recommendation deliverable. No implementation changes.
 **Status:** Assessment completed. **All operational policy recommendations are proposals awaiting owner decisions and are not approved.** No backup automation, retention cleanup, deployment change, network exposure change, authentication, TLS, schema/config change or migration implementation has been authorized, approved or started.
-**Baseline:** `main` at `5fa6c16ff2cd1d9eed01501fd3d31997955eb71f` (`origin/main`; clean working tree before this report).
+**Baseline:** `main` at `e96e41dc3711b4b1e9b55c3b31a343b2c3d36407` for this audit correction (original assessment baseline `5fa6c16ff2cd1d9eed01501fd3d31997955eb71f`).
 **Task:** Follow-up Item 2 — Operational Review, under bounded owner authorization (assessment and recommendation only).
+**Audit correction (2026-12-27):** adds the read-only December 25 archive reconciliation (§4.5) and corrects configuration-provenance wording (§9.1) and restore-command syntax (§5.3, §5.5). No runtime data, archive or database was repaired or modified.
 
 **How to read this report:** **Fact** = verified in repository code/config or in local read-only inspection on 2026-12-27. **Recommendation (proposal)** = proposed default awaiting owner decision, not approved. **Assumption** = stated but not verified. **Owner decision** = reserved to the owner (§12).
 
@@ -17,7 +18,8 @@
 - **Backup destination (recommendation):** keep at least one verified copy on a **separate device and preferably off the machine** (encrypted external drive or owner-chosen encrypted storage), not only on the same disk or in the git repository. Finalized archives and their revisions/audit log must never be auto-deleted.
 - **Proposed defaults awaiting owner approval:** automatic backup after each UTC day finalizes plus a periodic database snapshot (for example every 6 hours while collection runs); retention 30 daily + 12 monthly database snapshots; RPO ≤ 6 hours for the database and ≤ next-day backup for archives (archives can also be rebuilt from an intact database); RTO ≤ 1 working hour; quarterly restore drill plus a drill after schema or config changes. These are proposals only.
 - **Migration policy (recommendation):** add explicit schema-version checking at open (fail closed on mismatch), versioned ordered migration steps, a verified pre-migration backup and a restore-based rollback. No migration framework exists today; implementation needs a separate bounded authorization.
-- **Verified current state (facts):** the live database is intact (`PRAGMA quick_check` = `ok`, expected mode `LIVE`, `schema_version` = `1`); 3 live daily archives exist with valid checksums (`2026-12-23` and `2026-12-24` `FINALIZED`; `2026-12-25` `OPEN` with 407 pending outcomes); no archive exists for `2026-12-26` or `2026-12-27`; no server was listening on ports 8765 or 8770 at inspection time; no backup tooling or backup scripts exist in the repository.
+- **Verified current state (facts):** the live database is intact (`PRAGMA quick_check` = `ok`, expected mode `LIVE`, `schema_version` = `1`); 3 live daily archives exist with valid checksums (`2026-12-23` and `2026-12-24` `FINALIZED` and reconciling exactly with the database; `2026-12-25` `OPEN` and **stale** — its valid content ends at cycle ID 4321 / 2026-12-25T12:24:50.931797Z, while the database holds 317 later cycles through ID 4638 / 15:04:21.576181Z; see §4.5); no archive exists for `2026-12-26` or `2026-12-27`; no server was listening on ports 8765 or 8770 at inspection time; no backup tooling or backup scripts exist in the repository.
+- **December 25 archive finding (fact; follow-up required):** the archive is stale against the live database, not corrupt and not merely misunderstood. The archive checksums are valid for its stored content; the database has later records that are absent from the archive. The exact reason the archive sync did not update after 12:25:06Z is not conclusively established. **A separate bounded operational follow-up task is required and awaits owner authorization** to investigate the cause and refresh/verify the archive. No repair was performed (§4.5).
 
 ---
 
@@ -131,6 +133,63 @@
 - If SQLite is lost but archives remain, archived days stay readable; new collection starts a fresh live store (confirmed in `gsi/cli.py` / `gsi/db.py`: `run` initializes the live database when missing).
 - Live and simulated state stay isolated by path, by the stored `meta.mode` guard, by manifest `mode`/`simulated` flags, and by separate audit logs/revisions.
 
+### 4.5 December 25 archive reconciliation (read-only audit correction, 2026-12-27)
+
+This reconciliation was performed after an adversarial audit asked why the December 25 archive showed `OPEN`, `updated_utc` `2026-12-25T12:25:06.246509Z`, `pending_outcomes` 407 and `last_cycle_id` 4321 while the database held later data and 402 total pending outcomes. **Method:** read-only SQLite connection (`mode=ro`, `PRAGMA query_only=ON`), read-only inspection of archive JSONL/manifest/checksum files, and read-only inspection of runtime logs and database metadata. No archive sync, writer, repair or regeneration was called; no runtime file content was changed (only the `-shm` modification time changed from the read-only WAL open; see §14).
+
+**A. Stored database checkpoint and sync metadata (facts):**
+
+- `meta.archive_last_sync_utc` = `2026-12-25T12:25:06.246509Z`.
+- `meta.archive_checkpoint:2026-12-25` = `archive_date` `2026-12-25`, `lifecycle_status` `OPEN`, `last_cycle_id` 4321, `last_exported_utc` `2026-12-25T12:25:06.246509Z`, `record_counts` `{raw_market_data.jsonl: 6544, factor_observations.jsonl: 3272, gsi_snapshots.jsonl: 1636, forward_outcomes.jsonl: 3324, source_health.jsonl: 6544}`, `record_ids_sha256` `d87c859be3308abd9a80030b099004fcd8331c2ad7dc1ffb65061f769da1260b`, `content_sha256` `c5c7a6a5ae2c59452654a7fc2600ff011a955a76706ad596e62796f3642878bb`. The stored meta checkpoint has no `pending_outcomes` key (only the manifest checkpoint carries 407); the checkpoints for `2026-12-23` and `2026-12-24` also lack that key in `meta`.
+- `meta.last_collect_utc` = `2026-12-25T15:04:21.581905Z`; `meta.collector_source` = `gold-api-live`; `meta.last_import_utc` = `2026-12-24T04:06:25.815575Z` (not late); `meta.last_rebuild_utc` = `2026-12-25T05:52:18.152245Z` (before the archive update).
+- `raw_cycles` total: 3,900 rows, IDs 1–4638, span `2026-12-23T17:12:13.919925Z` to `2026-12-25T15:04:21.576181Z`. Sources: `gold-api-live` 2,593 rows (IDs 2046–4638, 2026-12-24T04:27:54Z to 2026-12-25T15:04:21Z) and `raw-jsonl-import` 1,307 rows (IDs 1–2045, 2026-12-23T17:12:13Z to 2026-12-24T04:05:47Z).
+- `archive_checkpoint:2026-12-23`: `FINALIZED`, last_cycle_id 1554, content hash `70b7ce89...47a21`, `last_exported_utc` `2026-12-25T11:20:39.853158Z`; `archive_checkpoint:2026-12-24`: `FINALIZED`, last_cycle_id 3503, content hash `b773f676...7f3019`, same `last_exported_utc`.
+
+**B. Database checkpoint versus on-disk manifest 2026-12-25 (facts):**
+
+| Field | Database meta checkpoint | Archive manifest | Match |
+|---|---|---|---|
+| `last_cycle_id` | 4321 | 4321 | yes |
+| `record_counts` | raw 6,544; factor 3,272; snapshots 1,636; outcomes 3,324; health 6,544 | identical | yes |
+| `pending_outcomes` | no key stored in meta checkpoint | 407 | not comparable (meta key absent; manifest value matches archived records) |
+| `record_ids_sha256` | `d87c859b...1260b` | `d87c859b...1260b` | yes |
+| `content_sha256` | `c5c7a6a5...878bb` | `c5c7a6a5...878bb` | yes |
+| `last_exported_utc` / `updated_utc` | `2026-12-25T12:25:06.246509Z` | `2026-12-25T12:25:06.246509Z` | yes |
+
+The checkpoint, manifest and on-disk files are mutually consistent. Recomputing from the archive files gives the same `record_ids_sha256` (`d87c859b...1260b`) and `content_sha256` (`c5c7a6a5...878bb`); all 8 files match `checksums.sha256`, with 21,320 record IDs (all unique). So the archive was written correctly at 12:25:06Z for the database state at that time; it is simply out of date now.
+
+**C. Database date-scoped values versus archive contents (facts):**
+
+| UTC date | DB raw cycles (max ID, latest `completed_at`) | DB snapshots (latest `as_of`) | DB outcomes joined via snapshots | Archive record counts | Archive latest raw/snapshot content | Verdict |
+|---|---|---|---|---|---|---|
+| 2026-12-23 | 816 (1554, 23:59:47.595936Z) | 1,632 (23:59:47.595936Z) | RESOLVED 3,996 | raw 6,528; factor 3,264; snapshots 1,632; outcomes 3,996; health 6,528 | last cycle 1554; matches DB | Current and `FINALIZED` (reconciles exactly) |
+| 2026-12-24 | 1,949 (3503, 18:55:22.185926Z) | 3,898 (18:55:22.185926Z) | RESOLVED 9,276; UNRESOLVED 1,107 (total 10,383) | raw 15,592; factor 7,796; snapshots 3,898; outcomes 10,383; health 15,592 | last cycle 3503; matches DB | Current and `FINALIZED` (reconciles exactly) |
+| 2026-12-25 | 1,135 (4638, 15:04:21.576181Z); first 05:31:29.825728Z | 2,270 (15:04:21.576181Z; 1,135 cycles × 2 configs; 1,733 evaluated) | PENDING 402; RESOLVED 4,793; UNRESOLVED 4 (total 5,199) | raw 6,544; factor 3,272; snapshots 1,636; outcomes 3,324; health 6,544; total 21,320 | last raw `2026-12-25T12:24:50.931797Z`, cycle ID 4321; snapshots 818 cycles × 2 configs | **Stale** (missing later records) |
+
+- **Archive 2026-12-25 exact contents:** raw records 6,544 = 818 cycles × 8 endpoints; snapshots 1,636 = 818 cycles × 2 configs; factor observations 3,272; forward outcomes 3,324 (RESOLVED 2,913, UNRESOLVED 4, PENDING 407; all 3,324 have `outcome_recorded: true`, so **no synthesized pending outcome records** are present in this archive; `computed_at` max `2026-12-25T12:25:06.246509Z`, `resolved_ts` max `2026-12-25T12:24:50.931797Z`, `target_ts` max `2026-12-25T13:24:50.931797Z`).
+- **Database 2026-12-25 records present after the archive cutoff:** cycle IDs **4322–4638** (317 cycles, all source `gold-api-live`), from `2026-12-25T12:25:21.794204Z` to `2026-12-25T15:04:21.576181Z`. Database day cycles with ID ≤ 4321 = 818, latest `2026-12-25T12:24:50.931797Z` (exactly the archive cutoff); ID > 4321 = 317. Database snapshots for those late cycles = 634 (625 evaluated, 9 suppressed), and outcomes for late snapshots = 1,875 (PENDING 402, RESOLVED 1,473).
+- **Missing records from the stale archive:** raw observations **+2,536**, source-health **+2,536**, snapshots **+634**, factor observations **+1,268**, forward outcomes **+1,875**; **total +8,849** records. An in-memory read-only build projection from the current database (`build_day_content`; no write/publish function called) gives desired counts raw 9,080; factor 4,540; snapshots 2,270; outcomes 5,199; health 9,080 = **30,169** records, versus the archived 21,320; desired lifecycle **`PROVISIONAL`** with 402 pending outcomes and `last_cycle_id` 4638 (the day has ended and 402 pending outcomes remain), and a different content hash (`eea74271...f83564`) from the archived `c5c7a6a5...878bb`. The 9 suppressed late snapshots explain why 634 new snapshots produce 1,875 outcomes (625 × 3 horizons).
+- **Archived outcome statuses are also older than the database:** the archive shows 407 `PENDING` outcomes for the 818 archived cycles; in the current database, outcomes joined to snapshots at `as_of <= 2026-12-25T12:24:50.931797Z` have 0 `PENDING` (they have since resolved). The **402-versus-407 pending difference is a time-scope difference, not a discrepancy**: 407 was the day-scoped pending count at the 12:25:06Z archive snapshot; 402 is the current database total (all 402 are in the 2026-12-25 day) after later resolution and new cycles. No synthesized PENDING records exist in this archive.
+
+**D. Logs and write-path evidence (facts):**
+
+- `runtime/archive_live.log` records a manual/CLI sync at `synced_at` `2026-12-25T11:20:39.853158Z` that created `2026-12-23` (`FINALIZED`), `2026-12-24` (`FINALIZED`) and `2026-12-25` (`OPEN`, then 1,382 snapshots / 5,528 raw rows), written=3, unchanged=0, revisions=0, integrity_errors=0. No log file entry was found for the later 12:25:06Z update.
+- `runtime/live-bridge-current.out.log` (1,094 lines) records a custom process `bridge started | root=D:\Software\gsi-step0a | live_db=... | transport=curl.exe(Schannel)` from 2026-12-25 09:22:43 +0330 and `bridge live poll` lines that continue through the last stored cycle `2026-12-25T15:04:21.576181Z` (local 18:34:29). Its line format differs from `gsi/collector.py`, it logs no archive activity, and it contains no `archive`, `error` or `fail` lines. `runtime/live-bridge-current.err.log` is 0 bytes. The bridge source script is not present in the repository (`find` found only its log/PID/raw JSONL files under `runtime/`).
+- `runtime/raw_polls_bridge.jsonl` has 2,373 cycles from `2026-12-24T08:36:08.241148Z` to `2026-12-25T15:04:21.576181Z` (last matches the DB last cycle). Its raw content was not printed or modified.
+- No `archive error`, `INTEGRITY_ERROR`, `recovered_after_interruption` or `revision_recorded` log evidence exists in available logs; `data/daily/_audit/audit.jsonl` has only the two `finalized` events for 2026-12-23 and 2026-12-24.
+- **Repository code behavior (facts):** `gsi/collector.py` `collect_once()` sets `source="gold-api-live"`, `last_collect_utc` and `collector_source`, then calls `archive.sync_archives(...)` for the observed date after each successful poll; archive exceptions are caught and logged as `archive error: ...` without stopping collection. `gsi/archive.py` `_compute_lifecycle()` returns `OPEN` only before the UTC day ends; after day end it returns `PROVISIONAL` while pending outcomes remain or the finalization window has not elapsed, then `FINALIZED`. `_sync_day_locked()` rebuilds and publishes an outdated `OPEN` archive and updates the checkpoint when synchronization runs successfully.
+
+**E. Conclusion supported by the evidence:**
+
+- **Explanation supported: the archive is stale and missing later database records** (option: archive is stale and missing later database records). `2026-12-25` contains every database record up to cycle ID 4321 / `2026-12-25T12:24:50.931797Z` and nothing later; the database has 317 later cycles through ID 4638 / `2026-12-25T15:04:21.576181Z`. The archive is also lifecycle-stale: it is still `OPEN`, while current database content would compute `PROVISIONAL` (pending 402). `2026-12-23` and `2026-12-24` are current and reconcile exactly.
+- **Rejected:** “archive contains all current database data but the timestamp/status was misunderstood” — false; 317 cycles / 8,849 records are missing.
+- **Not conclusively identified:** the exact reason synchronization did not run/update after 12:25:06Z. The post-cutoff cycles carry `source = gold-api-live` and `collector_source = gold-api-live`, and the external `bridge` polling process (not in the repository) is the observed writer through the last cycle. A normal in-repo `collect_once()` would call archive sync and log an archive error on failure; no archive error is present in available logs. The evidence is therefore **insufficient to distinguish** between (a) the out-of-repo bridge bypassing the normal archive-sync path and (b) an archive sync failure whose error was not captured; “archive synchronization failed” is not proven, and “later database writes bypassed the normal archive-sync path” is plausible but not proven.
+
+**F. Data-integrity / continuity risk and follow-up:**
+
+- **Impact:** historical archive views for 2026-12-25 show data only through 12:24:50Z; 2h39m27s of stored live observations (317 of 1,135 cycles for that day, 27.9%) and the resolution updates of archived outcomes are absent from the archive. If the SQLite store were lost now, those later cycles and outcome updates could not be recovered from this archive; the raw bridge JSONL file exists locally but was not verified as a complete substitute and is not an archive. The existing archive files are internally valid (checksums match, no integrity error), and finalized days 2026-12-23/24 are unaffected. The archive is not `FINALIZED`, so correcting it does not require rewriting immutable evidence, but the correction is a write.
+- **Follow-up required:** a **separate bounded operational task with explicit owner authorization** is needed to (1) determine why the bridge/live write path did not keep the archive synchronized (bridge code is outside the repository), (2) run the normal archive synchronization for `2026-12-25` from an intact, backed-up database state and verify the resulting `PROVISIONAL` archive counts/lifecycle/checkpoint, and (3) confirm the collector/bridge path actually calls archive sync on every successful cycle. This correction task did **not** repair, regenerate, sync, finalize or modify any archive, database, log or runtime file.
+
 ---
 
 ## 5. Backup architecture recommendation
@@ -158,7 +217,7 @@ All items in this section are **recommendations (proposals)** requiring owner ap
 - Copy whole day folders with relative paths preserved, plus `_audit/` and all revision/preservation folders. Do not hand-edit any archived file.
 - Exclude transient `.staging-*` / `.backup-*` publication folders if any exist; they are interrupted-publication residue, not archive evidence. The day folder itself is published by directory rename and verified before publish, so a present day folder should be complete.
 - `FINALIZED` days are immutable: after the first verified copy, they can be skipped or copied incrementally on later backups, but a periodic re-verification is still recommended. `OPEN` and `PROVISIONAL` days change as outcomes mature, so copy them fresh on each backup (or copy after catch-up finalization). Never overwrite a finalized archive with a different version; a later correction is a `_revisions/` folder plus audit entry.
-- After every copy, verify the backed-up copy with the project's read-only verification (`archive.verify_archive` / `python run.py archive --verify` pointed at the backup tree, or `tools/verify_archive.py <folder>`) and compare lifecycle/record counts with the manifest.
+- After every copy, verify the backed-up copy with the project's read-only verification (`archive.verify_archive`, `python run.py archive --root <backup-copy-root> --verify`, or `tools/verify_archive.py <folder>`) and compare lifecycle/record counts with the manifest. `--root` is an option of the `archive` subcommand, not a top-level option.
 
 ### 5.4 Interruption, partial copies and integrity verification (recommendation)
 
@@ -169,8 +228,8 @@ All items in this section are **recommendations (proposals)** requiring owner ap
 ### 5.5 Restore and restore drills (recommendation)
 
 - Restore the database only while the server and collector are stopped. Put the verified snapshot into `runtime/live.sqlite3` with no stray `-wal`/`-shm` from a different database state (clean removal or matched movement handled by SQLite), then verify `meta.mode`, `schema_version`, `quick_check`, row counts and recent timestamps before starting the collector. **Starting `run` while the database is missing creates a fresh empty live store**, so restore before starting the app.
-- Restore the archive tree by copying `data/daily/` back to the same relative path; verify with `python run.py archive --verify` (read-only). Do not copy live archives into `data/simulated/daily/` or the reverse.
-- Test restores on an isolated copy, not production: copy the project (or use `python run.py --root <temp-copy>`) and place the backup inside that copy; run read-only verification there. A drill can use `tools/verify_archive.py` and read-only SQLite checks; a controlled `status --json` on the isolated copy is acceptable because it opens the database in read-write mode, so never point it at the production folder during a drill. The committed sample archive can be used to rehearse archive verification without any live data.
+- Restore the archive tree by copying `data/daily/` back to the same relative path; verify with `python run.py archive --verify` from the restored project root (or `python run.py archive --root <restored-root> --verify`); this is read-only. Do not copy live archives into `data/simulated/daily/` or the reverse.
+- Test restores on an isolated copy, not production: copy the project to a temporary folder `<temp-copy>` and place the backup inside that copy. `--root` is defined on individual subcommands, not on the top-level parser; valid examples are `python run.py status --root <temp-copy> --json` and `python run.py archive --root <temp-copy> --verify`. `status` opens SQLite in read-write mode even for reporting, so **never** point `status --root` at the production runtime during a restore drill; `archive --verify` is read-only. A drill can also use `tools/verify_archive.py <folder>` and read-only SQLite checks. The committed sample archive can be used to rehearse archive verification without any live data.
 - Proposed drill cadence: quarterly, and after any schema, config or backup-tool change (owner decision).
 
 ---
@@ -245,10 +304,10 @@ All values below are **proposals awaiting owner approval**, not existing decisio
 - **Database schema version:** `gsi/db.py` defines `SCHEMA_VERSION = 1`. `db.connect()` opens/creates the database file, sets `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, `busy_timeout = 30000`, `foreign_keys = ON`, executes `CREATE TABLE IF NOT EXISTS` for `meta`, `raw_cycles`, `snapshots`, `outcomes`, `context_cache` (and indexes), and enforces `meta.mode` against the requested mode. Stored `meta.schema_version` is written with `INSERT OR IGNORE` only when a new database is initialized (when no `meta.mode` row exists).
 - **No migration framework:** no code reads or compares the stored `schema_version` with `SCHEMA_VERSION` on open; no migration scripts, ordered migration list, migration-history table or rollback logic exist. An existing database with an unexpected/older/newer schema version is not rejected. `CREATE TABLE IF NOT EXISTS` can add missing tables but cannot add missing columns or transform data. A schema change would today require a code change and manual database work, with no safe startup check.
 - **Startup behavior:** `run.py run` validates/initializes the live DB (`db.connect`, creating an empty store if missing), runs an archive catch-up sync that can write/finalize old UTC days before serving (exceptions are caught and the server still starts), warms the read cache, and starts the collector thread unless `--no-collector`. Starting against a newer/older database is not blocked.
-- **Configuration identity:** model configs are JSON files validated by `gsi/config.py`; `config_id = model_id@model_version`; effective SHA-256 is computed from canonical JSON. Snapshots and outcomes store `config_id`, `config_sha256` and embedded `config` metadata. `db.register_config_identity` records `config_identity:<config_id>` in `meta` and rejects a changed hash for the same `config_id` with `ConfigIdentityError`; parameter changes require a new `model_version` and `config_id`. In the current live DB no `config_identity:` meta keys were present at inspection (snapshot rows carry the hashes; the guard registers on the next write using the existing single stored hash).
+- **Configuration identity:** model configs are JSON files validated by `gsi/config.py`; `config_id = model_id@model_version`; effective SHA-256 is computed from canonical JSON. The SQLite `snapshots` table stores `config_id`, `config_sha256` and the snapshot payload metadata (which carries model/config identifiers and hashes). The SQLite `outcomes` table does **not** have a `config_sha256` column or an embedded configuration column: it stores `config_id` and outcome fields, and its snapshot row (joined by `cycle_id` and `config_id`) is the provenance link for its outcomes. Daily archives preserve configuration data and hashes separately in `configuration.json`, and also carry `config_id`/`config_sha256` in archive snapshot and outcome records and `model_config_hashes` in the manifest. `db.register_config_identity` records `config_identity:<config_id>` in `meta` and rejects a changed hash for the same `config_id` with `ConfigIdentityError`; parameter changes require a new `model_version` and `config_id`. In the current live DB no `config_identity:` meta keys were present at inspection (snapshot rows carry the hashes; the guard initializes on the next write from the existing single stored hash per config).
 - **Config directory limitation (fact):** `load_configs` rejects duplicate `model_id` values across config files, so only one version of a given model can be loaded from `configs/` at a time. Historical version provenance is preserved in archived `configuration.json`, snapshot payloads and config hashes, not by loading multiple versions concurrently.
 - **Archive provenance:** every daily archive freezes public model configs and hashes in `configuration.json`; manifest records `application_version`, `database_schema_version`, `model_config_hashes`. `verify_archive` checks manifest fields, checksums, counts and lifecycle, but does not require `database_schema_version` to match the current code. Archived historical files remain readable plain JSON/JSONL even without a database.
-- **Documentation corrections:** README previously said a changed config hash would replace that model's snapshots while provisional, which contradicted the code's config-identity guard; the sentence was corrected in this task (§13). `specifications/daily-research-archive.md` says "Existing schema, migrations and incremental persistence are unchanged" and refers to "the existing `runtime/` copy procedure"; in the actual code there is no migration framework and no scripted online backup procedure. No policy was changed there; wording should be updated once the owner approves an operational policy.
+- **Documentation corrections:** README previously said a changed config hash would replace that model's snapshots while provisional, which contradicted the code's config-identity guard; the sentence was corrected in the original review commit `1dfa3a3` (§13). `specifications/daily-research-archive.md` says "Existing schema, migrations and incremental persistence are unchanged" and refers to "the existing `runtime/` copy procedure"; in the actual code there is no migration framework and no scripted online backup procedure. No policy was changed there; wording should be updated once the owner approves an operational policy.
 
 ### 9.2 Recommended migration policy (proposal; not implemented)
 
@@ -285,7 +344,7 @@ All values below are **proposals awaiting owner approval**, not existing decisio
 **Assumptions (not verified):**
 
 - No existing external backup or scheduled task was found in the repository; backups outside the project folder may exist but are unproven until restored.
-- The live collection stopped after 2026-12-25T15:04:21Z because the app was not running; no data loss cause is asserted.
+- Live collection stopped after the last stored cycle 2026-12-25T15:04:21.576181Z (the bridge log also ends at that cycle); the reason collection stopped was not investigated.
 - Windows ACL inheritance is assumed representative for other `runtime/` and `data/` files; only the DB and one archive day were checked.
 - The proposed backup timings and storage sizes assume continued single-user local operation and modest data growth; growth must be measured as archives accumulate.
 
@@ -295,7 +354,7 @@ All values below are **proposals awaiting owner approval**, not existing decisio
 - **WAL active-copy hazard:** plain file copying is the easiest mistake to make. Any future backup script must use the SQLite backup API and verify copies.
 - **Broad local permissions:** inherited Windows ACLs allow `Authenticated Users` modify; combined with an unauthenticated loopback service this is acceptable only for a trusted single-user workstation.
 - **Unverified browser-network assumptions:** loopback `127.0.0.1` is accessible to local processes and local users; a local shared machine could access the dashboard.
-- **Archive 2026-12-25 is `OPEN`** with 407 pending outcomes; next authorized `run` startup would attempt catch-up/finalization (a write). Not performed in this review. Finalization depends on stored outcomes and the designed lifecycle.
+- **Archive 2026-12-25 is stale (confirmed):** it is valid for content through cycle ID 4321 / `2026-12-25T12:24:50.931797Z` but missing 317 later database cycles (IDs 4322–4638), 634 snapshots and 8,849 records total, and its 407 pending outcomes are older statuses (§4.5). If the live database is lost now, those later records are not in the archive. The next authorized synchronization run would rebuild the non-finalized `OPEN` archive from the database (a write; expected lifecycle `PROVISIONAL` with 402 pending outcomes); it was **not** performed here. A separate bounded follow-up task with owner authorization is required to find why sync did not run after 12:25:06Z and to refresh and verify the archive. Finalized days 2026-12-23 and 2026-12-24 are current and unaffected.
 - **No schema compatibility guard:** a future schema change without an explicit check could run new code against an old database. Implement the proposed fail-closed policy before any schema change.
 - **Single-version config loading:** only one version per `model_id` in `configs/`; historical archives freeze old configs, but operating two model versions side-by-side needs a separate design decision.
 - **Docker LIVE mode unverified:** container live collection previously timed out (`0/8` endpoints); if the owner chooses Docker, a separate bounded validation task is required; simulated persistence is verified.
@@ -325,6 +384,7 @@ All decisions below are **awaiting explicit owner approval**; none is approved o
 | OD-11 | Schema migration policy | Propose explicit schema-version check at open, fail-closed on mismatch, versioned ordered migrations, pre-migration verified backup, validation and restore-based rollback; no implementation now | Awaiting owner decision |
 | OD-12 | Configuration versioning approach | Propose keep immutable `config_id@model_version` + SHA-256; new config version/file for any parameter change; multi-version coexistence separate design | Awaiting owner decision |
 | OD-13 | Authorization to implement backup/migration/permission changes | Separate bounded implementation task(s) required after the above decisions; nothing authorized by this review | Awaiting owner decision |
+| OD-14 | Authorization for December 25 archive follow-up | Separate bounded read-only/operational task to identify why archive sync stopped after 12:25:06Z and, if approved, refresh and verify `data/daily/2026-12-25` from the database; no repair is authorized by this review | Awaiting owner decision |
 
 ---
 
@@ -334,24 +394,27 @@ Documentation/report only:
 
 | File | Change and reason |
 |---|---|
-| `reports/2026-12-27-operational-review-runtime-backup-deployment-migration.md` | New dated assessment/recommendation report (this file). |
-| `ROADMAP.md` | Records Follow-up Item 2 — Operational Review as completed as an assessment/recommendation deliverable, links this report, states the operational policy recommendations are awaiting owner decisions, and states no backup automation, retention cleanup, deployment change, network exposure or migration implementation is authorized. Updates exit-gate item 5 and appends a decision-log row. Preserves all Step 0A and Phase 1 approvals and all Step 0B / Phase 2–6 boundaries. |
-| `README.md` | One factual sentence in "Configuration & versioning" corrected: it stated that rebuilding with a changed config hash replaces that model's snapshots while provisional, but `gsi/db.py` `register_config_identity` rejects a changed hash for the same `config_id` (`ConfigIdentityError`) and requires a new `model_version`/`config_id`. This correction is necessary to prevent a direct contradiction with inspected code for the configuration-versioning part of this review; no policy or code changed. |
+| `reports/2026-12-27-operational-review-runtime-backup-deployment-migration.md` | New dated assessment/recommendation report (this file). Audit correction 2026-12-27 adds §4.5 December 25 archive reconciliation; corrects §9.1 configuration-provenance wording (SQLite `outcomes` table has no `config_sha256`/embedded config; snapshots are the provenance link) and §5.3/§5.5 restore-command syntax (`--root` is a subcommand option). |
+| `ROADMAP.md` | Records Follow-up Item 2 — Operational Review as completed as an assessment/recommendation deliverable, links this report, states the operational policy recommendations are awaiting owner decisions, and states no backup automation, retention cleanup, deployment change, network exposure or migration implementation is authorized. Updates exit-gate item 5 and appends decision-log rows. Audit correction adds the confirmed stale `2026-12-25` archive finding, missing-record counts and the required separate follow-up awaiting owner authorization; preserves all Step 0A and Phase 1 approvals and all Step 0B / Phase 2–6 boundaries. |
+| `README.md` | Corrected in the original review commit `1dfa3a3` only: one factual sentence in "Configuration & versioning" now matches the `gsi/db.py` config-identity guard. **Not changed again in this audit correction.** |
+
+**Audit correction changes (2026-12-27):** only this report and `ROADMAP.md` were modified. `README.md` was not changed again, and no historical report was changed. The documentation corrections in this task are: (1) §9.1 configuration provenance, now distinguishing SQLite `snapshots` (`config_id`, `config_sha256`, payload metadata) from SQLite `outcomes` (`config_id` and outcome fields only; snapshot is the provenance link) and from archive `configuration.json`/records; (2) §5.3/§5.5 restore-command syntax, now using valid per-subcommand `--root` examples (`python run.py status --root <temp-copy> --json`, `python run.py archive --root <temp-copy> --verify`) while keeping the warning that `status` opens SQLite read-write and must never target production during a drill. The new §4.5 reports the reconciliation evidence.
 
 Other documents were not changed. `specifications/daily-research-archive.md` wording about "schema, migrations" and "existing `runtime/` copy procedure" is imprecise relative to the code (no migration framework / no scripted online backup); it is not a direct approval-status contradiction and was left unchanged. Recommend updating it in a later documentation change after the owner decides the operational policy.
 
-No implementation code, tests, schemas, configs, databases, runtime files, backups, archives, deployment or server settings were changed. No tests were run; no CI was run or claimed.
+No implementation code, tests, schemas, configs, databases, runtime files, backups, archives, deployment or server settings were changed. **No runtime data was repaired or modified.** No tests were run; no CI was run or claimed.
 
 ---
 
 ## 14. Validation performed
 
-- Approved-status and scope check: baseline `main` at `5fa6c16ff2cd1d9eed01501fd3d31997955eb71f`, clean tree before changes; Step 0A and Phase 1 approval records and Step 0B / Phase 2–6 boundaries preserved.
-- Read-only database inspection: live `PRAGMA quick_check` = `ok`; main DB SHA-256 identical before/after; only `-shm` mtime updated by the read-only WAL open; `-wal` unchanged at 0 bytes; no database writes or migrations performed.
-- Archive inspection: all live and simulated archive days' checksum files match their files; 8 files per day; manifests parsed; `_audit/audit.jsonl` events read; no `_revisions` or `_preserved` directories present; no archive for 2026-12-26 or 2026-12-27.
-- `git diff --check` clean; working-tree scope limited to the three files listed in §13.
-- No runtime-state-changing command run (no `run`, `collect`, `archive`, `rebuild`, `status`, `simulate`, backup or migration). No CI result exists or is claimed.
-- No backup was created or deleted.
+- Original review baseline `5fa6c16ff2cd1d9eed01501fd3d31997955eb71f`; audit-correction baseline `e96e41dc3711b4b1e9b55c3b31a343b2c3d36407`; clean tree before changes; Step 0A and Phase 1 approval records and Step 0B / Phase 2–6 boundaries preserved; historical reports untouched.
+- Read-only database inspection: live `PRAGMA quick_check` = `ok`; during the reconciliation, main DB size and mtime were unchanged before/after, the main file SHA-256 remained `224e70e5395a52185d81c6a954dbaac91091dd33031427f21db1b885d0cca281`, and `-wal` stayed 0 bytes with unchanged size/mtime. Only the `-shm` file modification time changed from the read-only WAL open (SQLite shared-memory index side effect); no database content changed. No database writes, migrations, checkpoints or repairs performed.
+- Reconciliation method: read-only SQLite URI `mode=ro` + `PRAGMA query_only=ON`; read-only inspection of `meta` checkpoints, date-scoped raw/snapshot/outcome queries, archive manifest/checksum/JSONL records, audit log and runtime logs. An in-memory `archive.build_day_content` projection was computed on the read-only connection only to obtain expected current counts/lifecycle/hash; no archive write, publish, sync, regenerate or finalize function was called, and no raw prices were printed. Archive files were not modified; checksums stayed valid; recomputed `record_ids_sha256`/`content_sha256` matched the manifest.
+- Archive inspection: `2026-12-23` and `2026-12-24` reconcile exactly with the database and are `FINALIZED`; `2026-12-25` is `OPEN` and stale (missing records quantified in §4.5); all live and simulated archive day checksum files match their files, 8 files per day; no `_revisions` or `_preserved` directories; no archive for 2026-12-26 or 2026-12-27.
+- `git diff --check` clean; this audit correction changed only `reports/2026-12-27-operational-review-runtime-backup-deployment-migration.md` and `ROADMAP.md`.
+- Restore-command examples checked against the `gsi/cli.py` parser: `--root` is defined on individual subcommands, not the top-level parser; no `status`, `archive`, `run`, `collect`, `rebuild`, `export`, `import-raw` or `simulate` command was executed during this correction. No tests or CI were run or claimed.
+- No runtime-state-changing command, archive repair, regeneration, sync, backup creation or deletion was performed. The only side effect observed was the `-shm` mtime update from the read-only WAL open.
 
 ---
 
@@ -373,3 +436,18 @@ To https://github.com/ace2013hieco-aa/Gold-Index.git
 ```
 
 This record commit adds the documentation commit hash and push output above to this report and is pushed immediately after. The final remote tip and clean working-tree status are confirmed in the delivery message.
+
+**Audit correction baseline:** `e96e41dc3711b4b1e9b55c3b31a343b2c3d36407` (`origin/main`; clean tree).
+
+**Audit correction commit (2026-12-27):**
+
+```text
+<pending-correction-commit>
+```
+
+```text
+$ git push origin main
+<pending-push-output>
+```
+
+The correction record commit that fills in the commit hash and push output above is pushed immediately after; the final remote tip and clean working-tree status are confirmed in the delivery message.
