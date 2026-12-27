@@ -146,5 +146,6 @@ The following were **not** performed: WP-2 implementation; complete OD-10 backup
 
 - Audit-correction baseline: `9c7bb0769fc9e43ab409530a566dfa90e14c7232` (`origin/main`, local `main`)
 - Correction code commit: `58a7465d8813c8194f556e12bac28194ecd21046` (`fix(backup): enforce WP-1 source boundary, staging identity, and receipt schema`)
-- Documentation/report commit: to be recorded in the follow-up push-evidence update.
-- Push and final remote-SHA verification: to be recorded in the follow-up push-evidence update after pushing this documentation commit to `origin/main` without force-pushing or rewriting history.
+- Documentation/report commit: `3f0126cfba99e502be4ffbafb0e73380eb4f37bc` (`docs(operations): record WP-1 second audit corrections`)
+- Push: `9c7bb07..3f0126c  main -> main` to `origin` (`https://github.com/ace2013hieco-aa/Gold-Index.git`) without force-pushing or rewriting history.
+- A follow-up documentation record commit updates this report with the push evidence above and is pushed immediately; the final remote SHA and clean working-tree status are confirmed in the delivery message.
