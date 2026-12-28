@@ -24,7 +24,7 @@ This repository is the working answer: a live collector, causal scoring engine, 
 - **Dashboard:** Overview, Factor breakdown, Market & context, History/Observation browser, **Historical research archive**, Evidence, Methodology & disclosures — with `LIVE`, `DELAYED`, `HISTORICAL`, `STALE`, `UNAVAILABLE`, `SIMULATED` labels.
 - **Permanent daily archive:** automatic UTC day folders `data/daily/YYYY-MM-DD/` (live) and `data/simulated/daily/YYYY-MM-DD/` (simulated), each with raw data, factor observations, GSI snapshots, forward outcomes, source health, frozen configuration, manifest and SHA-256 checksums; lifecycle `OPEN` → `PROVISIONAL` → `FINALIZED`; audited revisions; deterministic regeneration from SQLite.
 - **Exports:** CSV and JSON history, latest dashboard, latest snapshots, evidence, context snapshot and a SHA-256 manifest under `exports/live/` and `exports/simulated/`; per-day archive exports (CSV/JSON/ZIP).
-- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, charting-workspace technical design and Phase 1 data-layer record, source register, dated reports, roadmap, screenshots, 438 pytest tests (plus 124 subtests; 253 unittest cases), WP-1 standalone database snapshot component (`gsi/database_component.py`; database-only, namespace durability UNPROVEN, not a complete OD-10 backup), read-only aggregate live-inventory helper (`tools/live_inventory.py`, 54 tests), Phase 1 read-only market-data endpoints (`/api/market/status`, `/api/market/candles`; no chart UI), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
+- **Docs & verification:** methodology specification, archive storage and historical dashboard specs, charting-workspace technical design and Phase 1 data-layer record, source register, dated reports, roadmap, screenshots, 467 pytest tests (plus 175 subtests; 285 unittest cases), WP-1 standalone database snapshot component (`gsi/database_component.py`; database-only, namespace durability UNPROVEN, not a complete OD-10 backup), read-only aggregate live-inventory helper (`tools/live_inventory.py`, 54 tests), Phase 1 read-only market-data endpoints (`/api/market/status`, `/api/market/candles`; no chart UI), headless-Chrome smoke/archive/screenshot tools, benchmark and Docker persistence evidence.
 
 ![Simulated dashboard overview (clearly labelled)](screenshots/sim-overview.png)
 
@@ -247,9 +247,9 @@ Configs carry weights, direction, subfeature windows/weights/scale floors/sanity
 ## Tests, browser QA and screenshots
 
 ```sh
-# 253 pytest tests + 88 subtests (temp stores only; no network required)
+# 467 pytest tests + 175 subtests (temp stores only; no network required)
 python -m pytest tests/ -q --tb=short
-# Equivalent stdlib runner: 174 unittest test cases
+# Equivalent stdlib runner: 285 unittest test cases
 python -m unittest discover -s tests -t . -p 'test_*.py'
 
 # Headless-Chrome visual/console smoke + screenshots against a running server
@@ -371,7 +371,7 @@ gsi-step0a/
 │  ├─ server.py               ThreadingHTTPServer read-only API + static files + CSP
 │  └─ cli.py                  argparse CLI
 ├─ web/                       index.html, app.js, styles.css, favicon.svg
-├─ tests/                     458 pytest tests (plus 175 subtests; 273 unittest cases)
+├─ tests/                     467 pytest tests (plus 175 subtests; 285 unittest cases)
 ├─ tools/                     ui_smoke.py, ui_chart_check.py, ui_archive_check.py, check_ui.sh, ui_screens.py, verify_archive.py, live_inventory.py, cdp_client.py
 ├─ specifications/            GSI-browser-prototype-methodology.md, daily-research-archive.md, historical-dashboard.md, charting-workspace.md
 ├─ data-sources/              source-register.md
