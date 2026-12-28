@@ -49,6 +49,10 @@ FLUSH_MECHANISM = "os.fsync (FlushFileBuffers file-handle operation where suppor
 _FORBIDDEN_DURABLE_STATE = "PUBLISHED_" + "DURABLE"
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _CHECKSUM_RE = re.compile(r"^([0-9a-f]{64})  (\S+)$")
+_TEMP_RECEIPT_NAME_RE = re.compile(
+    r"^\.tmp-([A-Za-z0-9][A-Za-z0-9._-]{0,127})-([0-9a-f]{12})\.json$"
+)
+_LOCK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.lock$")
 
 REQUIRED_COLUMNS: dict[str, set[str]] = {
     "meta": {"key", "value"},
@@ -119,13 +123,22 @@ def _lexists(path: Path) -> bool:
 
 
 def _is_link(path: Path) -> bool:
-    """Return True for symlinks and (where supported) Windows junctions."""
+    """Return True for symlinks, junctions and Windows reparse points."""
     raw = os.fspath(Path(path))
     try:
         if os.path.islink(raw):
             return True
         is_junction = getattr(os.path, "isjunction", None)
-        return bool(is_junction is not None and is_junction(raw))
+        if is_junction is not None and is_junction(raw):
+            return True
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", None)
+        if os.name == "nt" and reparse_flag is not None:
+            try:
+                st = os.lstat(raw)
+            except OSError:
+                return False
+            return bool(getattr(st, "st_file_attributes", 0) & reparse_flag)
+        return False
     except OSError:
         return False
 
@@ -304,6 +317,193 @@ def flush_file_data(path: Path) -> None:
         os.fsync(fh.fileno())
 
 
+def _prepare_lock_parent(path: Path) -> None:
+    """Validate/create the lock directory without traversing links or reparse points."""
+    parent = path.parent
+    check_paths = [parent]
+    if parent.parent != parent:
+        check_paths.append(parent.parent)
+    for candidate in check_paths:
+        if _lexists(candidate):
+            if _is_link(candidate):
+                raise ComponentError(
+                    f"unsafe component lock namespace: {candidate} is a symlink or reparse point"
+                )
+            mode = _lstat_mode(candidate)
+            if mode is None or not stat.S_ISDIR(mode):
+                raise ComponentError(
+                    f"unsafe component lock namespace: {candidate} is not a directory"
+                )
+    missing: list[Path] = []
+    cursor = parent
+    while not _lexists(cursor):
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise ComponentError(f"cannot create safe lock directory {directory}: {exc}") from exc
+    if _is_link(parent):
+        raise ComponentError(
+            f"unsafe component lock namespace: {parent} is a symlink or reparse point"
+        )
+    mode = _lstat_mode(parent)
+    if mode is None or not stat.S_ISDIR(mode):
+        raise ComponentError(f"unsafe component lock namespace: {parent} is not a directory")
+
+
+def _inspect_lock_entry(path: Path) -> tuple[int, int] | None:
+    """Inspect an existing lock entry without following links; return file identity."""
+    if not _lexists(path):
+        return None
+    if _is_link(path):
+        raise ComponentError(
+            f"unsafe component lock {path}: symlink, junction or reparse point; refusing to follow"
+        )
+    try:
+        st = os.lstat(os.fspath(path))
+    except OSError as exc:
+        raise ComponentError(f"cannot inspect component lock {path}: {exc}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise ComponentError(f"unsafe component lock {path}: not a regular file")
+    return (int(st.st_dev), int(st.st_ino))
+
+
+def _open_lock_fd_posix(path: Path, expected_identity: tuple[int, int] | None) -> int:
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        raise ComponentError(
+            "safe no-follow component lock opening is not supported on this platform; "
+            "refusing to lock"
+        )
+    flags = os.O_RDWR | os.O_CREAT | nofollow
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    try:
+        fd = os.open(os.fspath(path), flags, 0o600)
+    except OSError as exc:
+        raise ComponentError(f"cannot safely open component lock {path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ComponentError(f"unsafe component lock {path}: opened entry is not a regular file")
+        if expected_identity is not None and (int(st.st_dev), int(st.st_ino)) != expected_identity:
+            raise ComponentError(f"component lock {path} changed while opening; refusing lock")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_lock_fd_windows(path: Path, expected_identity: tuple[int, int] | None) -> int:
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    class BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", FILETIME),
+            ("ftLastAccessTime", FILETIME),
+            ("ftLastWriteTime", FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    create_file.restype = wintypes.HANDLE
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+    get_file_type = kernel32.GetFileType
+    get_file_type.argtypes = [wintypes.HANDLE]
+    get_file_type.restype = wintypes.DWORD
+    get_info = kernel32.GetFileInformationByHandle
+    get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(BY_HANDLE_FILE_INFORMATION)]
+    get_info.restype = wintypes.BOOL
+
+    generic_read = 0x80000000
+    generic_write = 0x40000000
+    share_read = 0x00000001
+    share_write = 0x00000002
+    share_delete = 0x00000004
+    open_always = 4
+    file_attribute_normal = 0x00000080
+    file_flag_open_reparse_point = 0x00200000
+    invalid_handle = wintypes.HANDLE(-1).value
+
+    handle = create_file(
+        str(path),
+        generic_read | generic_write,
+        share_read | share_write | share_delete,
+        None,
+        open_always,
+        file_attribute_normal | file_flag_open_reparse_point,
+        None,
+    )
+    if handle is None or handle == invalid_handle:
+        error_number = ctypes.get_last_error()
+        raise ComponentError(
+            f"cannot safely open component lock {path}: Windows error {error_number}"
+        )
+    try:
+        info = BY_HANDLE_FILE_INFORMATION()
+        if not get_info(handle, ctypes.byref(info)):
+            error_number = ctypes.get_last_error()
+            raise ComponentError(
+                f"cannot inspect opened component lock {path}: Windows error {error_number}"
+            )
+        reparse_point = 0x00000400
+        directory_attribute = 0x00000010
+        file_type_disk = 1
+        if info.dwFileAttributes & reparse_point:
+            raise ComponentError(
+                f"unsafe component lock {path}: opened entry is a reparse point; refusing to follow"
+            )
+        if info.dwFileAttributes & directory_attribute or get_file_type(handle) != file_type_disk:
+            raise ComponentError(f"unsafe component lock {path}: opened entry is not a regular file")
+        if expected_identity is not None:
+            file_index = (int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow)
+            if int(file_index) != expected_identity[1]:
+                raise ComponentError(f"component lock {path} changed while opening; refusing lock")
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+        except OSError as exc:
+            raise ComponentError(f"cannot adopt opened component lock {path}: {exc}") from exc
+    except Exception:
+        close_handle(handle)
+        raise
+    return fd
+
+
+def _open_lock_fd_no_follow(path: Path, expected_identity: tuple[int, int] | None) -> int:
+    if sys.platform == "win32":
+        return _open_lock_fd_windows(path, expected_identity)
+    if os.name == "posix":
+        return _open_lock_fd_posix(path, expected_identity)
+    raise ComponentError(
+        "safe no-follow component lock opening is not supported on this platform; refusing to lock"
+    )
+
+
 class _ComponentLock:
     def __init__(self, path: Path, timeout: float | None = None):
         self.path = Path(path)
@@ -311,28 +511,43 @@ class _ComponentLock:
         self._fh: Any = None
 
     def __enter__(self) -> "_ComponentLock":
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = self.path.open("a+b")
-        if self._fh.tell() == 0:
-            self._fh.write(b"0")
-            self._fh.flush()
-        self._fh.seek(0)
-        deadline = time.monotonic() + self.timeout
-        while True:
+        if not _LOCK_NAME_RE.match(self.path.name):
+            raise ComponentError(f"unsafe component lock name: {self.path.name!r}")
+        _prepare_lock_parent(self.path)
+        expected_identity = _inspect_lock_entry(self.path)
+        fd = _open_lock_fd_no_follow(self.path, expected_identity)
+        try:
+            self._fh = os.fdopen(fd, "r+b", buffering=0)
+        except Exception:
+            os.close(fd)
+            raise
+        try:
+            self._fh.seek(0, os.SEEK_END)
+            if self._fh.tell() == 0:
+                self._fh.write(b"0")
+                self._fh.flush()
+            self._fh.seek(0)
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"timed out waiting for component lock {self.path}")
+                    time.sleep(0.02)
+        except BaseException:
             try:
-                if sys.platform == "win32":
-                    import msvcrt
-                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
+                self._fh.close()
             except OSError:
-                if time.monotonic() >= deadline:
-                    self._fh.close()
-                    self._fh = None
-                    raise TimeoutError(f"timed out waiting for component lock {self.path}")
-                time.sleep(0.02)
+                pass
+            self._fh = None
+            raise
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -983,6 +1198,11 @@ def _existing_logical_bindings(
     staging_entries: list[dict[str, Any]] = []
     staging_bindings: list[dict[str, str]] = []
     staging_errors: list[str] = []
+    receipt_tmp_entries: list[dict[str, Any]] = []
+    receipt_tmp_bindings: list[dict[str, str]] = []
+    receipt_tmp_errors: list[str] = []
+    receipt_tmp_conflicts: list[str] = []
+    canonical_receipts: dict[str, dict[str, Any]] = {}
     if comp_safe and _lexists(database_dir):
         try:
             children = sorted(database_dir.iterdir(), key=lambda p: p.name)
@@ -1101,6 +1321,8 @@ def _existing_logical_bindings(
             errors.append(f"cannot list components/receipts for identity inventory: {exc}")
             children = []
         for child in children:
+            if child.name.startswith(".tmp-"):
+                continue
             if child.name.startswith("."):
                 continue
             if not child.name.endswith(".json"):
@@ -1129,6 +1351,7 @@ def _existing_logical_bindings(
                 errors.append(message)
                 conflicts.append(message)
                 continue
+            canonical_receipts[snapshot_id] = receipt
             record_errors = _receipt_semantic_errors(receipt)
             if receipt.get("snapshot_id") != snapshot_id:
                 record_errors.append("receipt snapshot_id does not match canonical receipt filename")
@@ -1168,6 +1391,117 @@ def _existing_logical_bindings(
                 "source": f"receipt:{child.name}",
             })
 
+        for child in children:
+            if not child.name.startswith(".tmp-"):
+                continue
+            entry: dict[str, Any] = {
+                "name": child.name,
+                "path": str(child),
+                "state": "TEMP_RECEIPT_IDENTITY_UNKNOWN",
+                "logical_snapshot_id": None,
+                "snapshot_sha256": None,
+                "errors": [],
+            }
+
+            def add_tmp_error(message: str, state: str, *, conflict: bool = True) -> None:
+                entry["state"] = state
+                entry["errors"].append(message)
+                errors.append(message)
+                receipt_tmp_errors.append(message)
+                if conflict:
+                    if message not in conflicts:
+                        conflicts.append(message)
+                    receipt_tmp_conflicts.append(message)
+
+            if _is_link(child):
+                add_tmp_error(
+                    f"temporary receipt {child.name!r} is a symlink, junction or reparse point; "
+                    "refusing to follow; identity inventory is incomplete",
+                    "TEMP_RECEIPT_SYMLINK_REJECTED",
+                )
+            else:
+                mode = _lstat_mode(child)
+                if mode is None or not stat.S_ISREG(mode):
+                    add_tmp_error(
+                        f"temporary receipt {child.name!r} is not a regular file; "
+                        "identity inventory is incomplete",
+                        "TEMP_RECEIPT_ENTRY_INVALID",
+                    )
+                else:
+                    receipt, status, parse_errors = _parse_receipt(child)
+                    if status == "absent":
+                        add_tmp_error(
+                            f"temporary receipt {child.name!r} disappeared during identity inventory; "
+                            "inventory is incomplete",
+                            "TEMP_RECEIPT_MALFORMED",
+                        )
+                    elif status != "parsed" or receipt is None:
+                        add_tmp_error(
+                            f"temporary receipt {child.name!r} is unreadable or malformed; "
+                            "identity inventory is incomplete: " + "; ".join(parse_errors),
+                            "TEMP_RECEIPT_MALFORMED",
+                        )
+                    else:
+                        record_errors = _receipt_semantic_errors(receipt)
+                        match = _TEMP_RECEIPT_NAME_RE.match(child.name)
+                        tmp_snapshot_id = match.group(1) if match else None
+                        if match is None:
+                            record_errors.append(
+                                "temporary receipt filename does not match .tmp-{snapshot_id}-{random}.json"
+                            )
+                        elif receipt.get("snapshot_id") != tmp_snapshot_id:
+                            record_errors.append(
+                                "temporary receipt snapshot_id does not match temporary receipt filename"
+                            )
+                        if tmp_snapshot_id is not None and tmp_snapshot_id in components:
+                            record_errors.extend(
+                                _receipt_binding_errors(
+                                    receipt, tmp_snapshot_id, components[tmp_snapshot_id]
+                                )
+                            )
+                            if receipt.get("publication_operation_result") == "FAILED":
+                                record_errors.append(
+                                    "temporary receipt reports publication failure but component is visible"
+                                )
+                        if tmp_snapshot_id is not None and tmp_snapshot_id in canonical_receipts:
+                            canonical = canonical_receipts[tmp_snapshot_id]
+                            for field in (
+                                "snapshot_id", "logical_snapshot_id", "snapshot_sha256",
+                                "component_json_sha256", "checksums_sha256", "component_location",
+                                "publication_operation_result", "publication_evidence_state",
+                            ):
+                                if receipt.get(field) != canonical.get(field):
+                                    record_errors.append(
+                                        f"temporary receipt contradicts canonical receipt field {field}"
+                                    )
+                        if record_errors:
+                            add_tmp_error(
+                                f"temporary receipt {child.name!r} is malformed, contradictory or "
+                                "invalid; identity inventory is incomplete: " + "; ".join(record_errors),
+                                "TEMP_RECEIPT_CONFLICT",
+                            )
+                        else:
+                            logical_id = receipt.get("logical_snapshot_id")
+                            digest = receipt.get("snapshot_sha256")
+                            if not _valid_logical_binding(logical_id, digest):
+                                add_tmp_error(
+                                    f"temporary receipt {child.name!r} has no valid complete logical "
+                                    "identity binding; inventory incomplete",
+                                    "TEMP_RECEIPT_BINDING_INVALID",
+                                )
+                            else:
+                                binding = {
+                                    "logical_snapshot_id": logical_id,
+                                    "snapshot_sha256": digest,
+                                    "source": f"receipt-tmp:{child.name}",
+                                }
+                                entry["state"] = "TEMP_RECEIPT_VALID_IDENTITY_RESERVED"
+                                entry["logical_snapshot_id"] = logical_id
+                                entry["snapshot_sha256"] = digest
+                                receipt_tmp_bindings.append(binding)
+                                bindings.append(binding)
+            receipt_tmp_entries.append(entry)
+
     hash_conflicts = validate_logical_snapshot_identity([
         {
             "logical_snapshot_id": item["logical_snapshot_id"],
@@ -1185,6 +1519,31 @@ def _existing_logical_bindings(
         conflict for conflict in hash_conflicts
         if any(f"logical_snapshot_id {logical_id!r}" in conflict for logical_id in staging_logical_ids)
     ]
+    receipt_tmp_logical_ids = {item["logical_snapshot_id"] for item in receipt_tmp_bindings}
+    tmp_hash_conflicts = [
+        conflict for conflict in hash_conflicts
+        if any(f"logical_snapshot_id {logical_id!r}" in conflict for logical_id in receipt_tmp_logical_ids)
+    ]
+    for conflict in tmp_hash_conflicts:
+        if conflict not in receipt_tmp_conflicts:
+            receipt_tmp_conflicts.append(conflict)
+        if conflict not in receipt_tmp_errors:
+            receipt_tmp_errors.append(conflict)
+    for entry in receipt_tmp_entries:
+        logical_id = entry.get("logical_snapshot_id")
+        if logical_id is not None and any(
+            f"logical_snapshot_id {logical_id!r}" in conflict for conflict in tmp_hash_conflicts
+        ):
+            entry["state"] = "TEMP_RECEIPT_IDENTITY_CONFLICT"
+            message = (
+                f"temporary receipt {entry['name']!r} logical_snapshot_id is bound to multiple "
+                "snapshot hashes"
+            )
+            entry["errors"].append(message)
+            if message not in receipt_tmp_errors:
+                receipt_tmp_errors.append(message)
+            if message not in receipt_tmp_conflicts:
+                receipt_tmp_conflicts.append(message)
 
     return {
         "complete": not errors,
@@ -1197,6 +1556,11 @@ def _existing_logical_bindings(
         "staging_errors": staging_errors,
         "staging_conflicts": staging_conflicts,
         "staging_incomplete": bool(staging_errors or staging_conflicts),
+        "receipt_tmp_entries": receipt_tmp_entries,
+        "receipt_tmp_bindings": receipt_tmp_bindings,
+        "receipt_tmp_errors": receipt_tmp_errors,
+        "receipt_tmp_conflicts": receipt_tmp_conflicts,
+        "receipt_tmp_incomplete": bool(receipt_tmp_errors or receipt_tmp_conflicts),
     }
 
 
@@ -1757,7 +2121,13 @@ def publish_database_component(
     canonical_receipt = receipts_dir / f"{snapshot_id}.json"
     lock_path = paths["locks"] / f"{snapshot_id}.lock"
     logical_lock_path = paths["locks"] / f"logical-{logical_snapshot_id}.lock"
-    with _ComponentLock(lock_path), _ComponentLock(logical_lock_path):
+    publish_global_lock_path = paths["locks"] / "publish-global.lock"
+
+    with (
+        _ComponentLock(publish_global_lock_path),
+        _ComponentLock(lock_path),
+        _ComponentLock(logical_lock_path),
+    ):
         # Preflight both final destinations before staging or Online Backup API.
         if _lexists(final_dir):
             raise ComponentError(f"component target already exists: {final_dir}")
@@ -2353,6 +2723,24 @@ def startup_scan(root: Path) -> dict[str, Any]:
         item["logical_snapshot_id"] = info.get("logical_snapshot_id")
         item["snapshot_sha256"] = info.get("snapshot_sha256")
         item["identity_reserved"] = info["state"] == "VALID_IDENTITY_RESERVED"
+
+    receipt_tmp_by_name = {
+        item["name"]: item for item in inventory.get("receipt_tmp_entries", [])
+    }
+    for item in staging:
+        if item.get("classification") != "INCOMPLETE_RECEIPT_TMP":
+            continue
+        info = receipt_tmp_by_name.get(item["name"])
+        if info is None:
+            continue
+        item["identity_state"] = info["state"]
+        item["identity_errors"] = list(info["errors"])
+        item["logical_snapshot_id"] = info.get("logical_snapshot_id")
+        item["snapshot_sha256"] = info.get("snapshot_sha256")
+        item["identity_reserved"] = info["state"] == "TEMP_RECEIPT_VALID_IDENTITY_RESERVED"
+        item["temporary_receipt_identity_status"] = info["state"]
+        item["temporary_receipt_identity_errors"] = list(info["errors"])
+        item["temporary_receipt_identity_reserved"] = item["identity_reserved"]
 
     return {
         "components": components,

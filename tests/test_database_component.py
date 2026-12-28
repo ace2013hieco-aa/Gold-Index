@@ -1537,6 +1537,363 @@ class StagingIdentityTests(BaseComponentTest):
         self.assertEqual(scan["abandoned_staging"], [])
 
 
+class TemporaryReceiptIdentityTests(BaseComponentTest):
+    def temp_receipt_name(self, snapshot_id: str, suffix: str = "0123456789ab") -> str:
+        return f".tmp-{snapshot_id}-{suffix}.json"
+
+    def make_temp_receipt(self, name: str, data: bytes) -> Path:
+        receipts_dir = self.root / "components" / "receipts"
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+        path = receipts_dir / name
+        path.write_bytes(data)
+        return path
+
+    def assert_blocked_before_capture(self) -> None:
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")) as capture, \
+                mock.patch.object(dc, "_atomic_move_no_replace", side_effect=AssertionError("move invoked")) as move:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-temp-receipt")
+        capture.assert_not_called()
+        move.assert_not_called()
+        self.assertFalse((self.root / "components" / "database" / "snap-after-temp-receipt").exists())
+
+    def test_valid_abandoned_temp_receipt_reserves_logical_id(self) -> None:
+        seed_root = self.root / "seed-temp-valid"
+        seed_source = make_source(seed_root, rows=1)
+        seed = dc.publish_database_component(
+            seed_root,
+            seed_source,
+            snapshot_id="snap-seed-temp",
+            logical_snapshot_id="logical-temp-reserved",
+        )
+        receipt_bytes = Path(seed["receipt_path"]).read_bytes()
+        tmp_path = self.make_temp_receipt(
+            self.temp_receipt_name("snap-seed-temp"), receipt_bytes
+        )
+        before = tmp_path.read_bytes()
+        scan = dc.startup_scan(self.root)
+        self.assertTrue(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertEqual(inventory["receipt_tmp_errors"], [])
+        self.assertFalse(inventory["receipt_tmp_incomplete"])
+        self.assertEqual(len(inventory["receipt_tmp_bindings"]), 1)
+        self.assertEqual(
+            inventory["receipt_tmp_bindings"][0]["logical_snapshot_id"],
+            "logical-temp-reserved",
+        )
+        item = next(i for i in scan["abandoned_staging"] if i["name"] == tmp_path.name)
+        self.assertEqual(item["classification"], "INCOMPLETE_RECEIPT_TMP")
+        self.assertEqual(item["identity_state"], "TEMP_RECEIPT_VALID_IDENTITY_RESERVED")
+        self.assertEqual(item["temporary_receipt_identity_status"], "TEMP_RECEIPT_VALID_IDENTITY_RESERVED")
+        self.assertTrue(item["identity_reserved"])
+        self.assertEqual(item["logical_snapshot_id"], "logical-temp-reserved")
+        self.assertFalse(item["accepted_as_backup"])
+        self.assertEqual(scan["missing_expected_generations"], [])
+        self.assertEqual(scan["absent_generations"], [])
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")) as capture, \
+                mock.patch.object(dc, "_atomic_move_no_replace", side_effect=AssertionError("move invoked")) as move:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                self.publish(
+                    snapshot_id="snap-reuse-temp-identity",
+                    logical_snapshot_id="logical-temp-reserved",
+                )
+        self.assertIn("already exists in identity inventory", str(ctx.exception))
+        self.assertIn("receipt-tmp:", str(ctx.exception))
+        capture.assert_not_called()
+        move.assert_not_called()
+        self.assertEqual(tmp_path.read_bytes(), before)
+        self.assertTrue(tmp_path.is_file())
+        self.assertEqual(
+            next(i for i in dc.startup_scan(self.root)["abandoned_staging"] if i["name"] == tmp_path.name)["identity_state"],
+            "TEMP_RECEIPT_VALID_IDENTITY_RESERVED",
+        )
+
+    def test_malformed_or_partial_temp_receipt_blocks_publication(self) -> None:
+        cases = {
+            self.temp_receipt_name("snap-temp-partial", "aaaaaaaaaaaa"): b'{"snapshot_id": "snap-temp-partial"',
+            self.temp_receipt_name("snap-temp-empty", "bbbbbbbbbbbb"): b"",
+            self.temp_receipt_name("snap-temp-wrong", "cccccccccccc"): b'{"not_a_receipt": true}',
+        }
+        before: dict[str, bytes] = {}
+        paths: dict[str, Path] = {}
+        for name, data in cases.items():
+            path = self.make_temp_receipt(name, data)
+            paths[name] = path
+            before[name] = path.read_bytes()
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertTrue(inventory["receipt_tmp_incomplete"])
+        self.assertTrue(inventory["receipt_tmp_errors"])
+        self.assertEqual(len(inventory["receipt_tmp_entries"]), 3)
+        self.assertEqual(len(inventory["receipt_tmp_bindings"]), 0)
+        for entry in inventory["receipt_tmp_entries"]:
+            self.assertEqual(entry["state"], "TEMP_RECEIPT_MALFORMED")
+            self.assertTrue(entry["errors"])
+        reported = {
+            item["name"]: item
+            for item in scan["abandoned_staging"]
+            if item.get("classification") == "INCOMPLETE_RECEIPT_TMP"
+        }
+        self.assertEqual(set(reported), set(cases))
+        for name, item in reported.items():
+            self.assertEqual(item["identity_state"], "TEMP_RECEIPT_MALFORMED")
+            self.assertTrue(item["identity_errors"])
+            self.assertFalse(item["identity_reserved"])
+        self.assert_blocked_before_capture()
+        for name, path in paths.items():
+            self.assertEqual(path.read_bytes(), before[name])
+            self.assertTrue(path.is_file())
+
+    def test_symlinked_temp_receipt_is_not_followed(self) -> None:
+        external = self.root / "outside-temp-receipt.json"
+        external.write_bytes(b'{"sentinel": "untouched"}')
+        target_bytes = external.read_bytes()
+        tmp_path = self.root / "components" / "receipts" / self.temp_receipt_name("snap-temp-link")
+        self.make_symlink(external, tmp_path)
+        with mock.patch.object(dc, "_parse_receipt", side_effect=AssertionError("parsed symlink target")), \
+                mock.patch.object(dc.json, "loads", side_effect=AssertionError("parsed symlink target")):
+            scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertTrue(inventory["receipt_tmp_incomplete"])
+        self.assertEqual(inventory["receipt_tmp_entries"][0]["state"], "TEMP_RECEIPT_SYMLINK_REJECTED")
+        item = next(i for i in scan["abandoned_staging"] if i["name"] == tmp_path.name)
+        self.assertEqual(item["identity_state"], "TEMP_RECEIPT_SYMLINK_REJECTED")
+        self.assertTrue(item["identity_errors"])
+        with mock.patch.object(dc, "_parse_receipt", side_effect=AssertionError("parsed symlink target")), \
+                mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("capture invoked")) as capture:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-after-temp-link")
+        capture.assert_not_called()
+        self.assertEqual(external.read_bytes(), target_bytes)
+        self.assertTrue(dc._is_link(tmp_path))
+
+    def test_conflicting_temp_receipt_and_component_identity_detected(self) -> None:
+        first = self.publish(
+            snapshot_id="snap-visible-conflict",
+            logical_snapshot_id="logical-visible-conflict",
+        )
+        component = Path(first["component_path"])
+        receipt = json.loads(Path(first["receipt_path"]).read_text(encoding="utf-8"))
+        conflicting = json.loads(json.dumps(receipt))
+        conflicting["logical_snapshot_id"] = "logical-conflicting-temp"
+        tmp_path = self.make_temp_receipt(
+            self.temp_receipt_name("snap-visible-conflict"),
+            dc._json_bytes(conflicting),
+        )
+        before = tmp_path.read_bytes()
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertTrue(inventory["receipt_tmp_incomplete"])
+        self.assertTrue(inventory["receipt_tmp_conflicts"])
+        self.assertTrue(inventory["receipt_tmp_entries"][0]["state"] == "TEMP_RECEIPT_CONFLICT")
+        self.assertTrue(
+            any("logical_snapshot_id does not match component" in e for e in inventory["receipt_tmp_errors"])
+        )
+        self.assertTrue(
+            any("contradicts canonical receipt field logical_snapshot_id" in e for e in inventory["receipt_tmp_errors"])
+        )
+        entry = next(e for e in scan["components"] if e["snapshot_id"] == "snap-visible-conflict")
+        self.assertTrue(entry["identity_inventory_incomplete"])
+        self.assert_blocked_before_capture()
+        self.assertEqual(tmp_path.read_bytes(), before)
+        self.assertTrue(dc.verify_component(component)["ok"])
+
+    def test_temp_receipt_hash_conflict_with_component_blocks_publication(self) -> None:
+        first = self.publish(
+            snapshot_id="snap-visible-hash",
+            logical_snapshot_id="logical-visible-hash",
+        )
+        receipt = json.loads(Path(first["receipt_path"]).read_text(encoding="utf-8"))
+        conflicting = json.loads(json.dumps(receipt))
+        new_hash = "b" * 64
+        conflicting["snapshot_sha256"] = new_hash
+        conflicting["file_data_flush_evidence"][dc.SNAPSHOT_FILE]["sha256"] = new_hash
+        tmp_path = self.make_temp_receipt(
+            self.temp_receipt_name("snap-visible-hash", "dddddddddddd"),
+            dc._json_bytes(conflicting),
+        )
+        before = tmp_path.read_bytes()
+        scan = dc.startup_scan(self.root)
+        self.assertFalse(scan["identity_inventory_complete"])
+        inventory = scan["identity_inventory"]
+        self.assertTrue(inventory["receipt_tmp_incomplete"])
+        self.assertTrue(
+            any("snapshot hash does not match component" in e for e in inventory["receipt_tmp_errors"])
+        )
+        self.assert_blocked_before_capture()
+        self.assertEqual(tmp_path.read_bytes(), before)
+
+    def test_existing_temp_receipt_bytes_remain_unchanged_across_scans_and_attempts(self) -> None:
+        malformed = self.make_temp_receipt(
+            self.temp_receipt_name("snap-keep-bytes"), b"{partial-temp-receipt"
+        )
+        before = malformed.read_bytes()
+        for _ in range(2):
+            dc.startup_scan(self.root)
+        self.assert_blocked_before_capture()
+        self.assertEqual(malformed.read_bytes(), before)
+        self.assertTrue(malformed.is_file())
+
+
+class LockSafetyTests(BaseComponentTest):
+    def locks_dir(self) -> Path:
+        return self.root / "components" / ".locks"
+
+    def assert_no_snapshot_or_publication(self, snapshot_id: str) -> None:
+        self.assertFalse((self.root / "components" / "database" / snapshot_id).exists())
+        self.assertFalse((self.root / "components" / "receipts" / f"{snapshot_id}.json").exists())
+        database_dir = self.root / "components" / "database"
+        if database_dir.exists() and not dc._is_link(database_dir):
+            self.assertEqual(list(database_dir.glob(".staging-*")), [])
+        self.assertFalse(list(self.root.rglob("snapshot.sqlite3")))
+
+    def test_snapshot_lock_symlink_is_rejected_and_empty_target_unchanged(self) -> None:
+        sentinel = self.root / "external-snapshot-lock-target.bin"
+        sentinel.write_bytes(b"")
+        sentinel_before = sentinel.read_bytes()
+        lock_path = self.locks_dir() / "snap-locklink.lock"
+        self.make_symlink(sentinel, lock_path)
+        self.assertTrue(dc._is_link(lock_path))
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")) as create, \
+                mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup, \
+                mock.patch.object(dc.sqlite3, "connect", side_effect=AssertionError("sqlite connect")) as connect:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                self.publish(snapshot_id="snap-locklink", logical_snapshot_id="logical-locklink-ok")
+        self.assertIn("lock", str(ctx.exception).lower())
+        create.assert_not_called()
+        backup.assert_not_called()
+        connect.assert_not_called()
+        self.assertEqual(sentinel.read_bytes(), sentinel_before)
+        self.assertEqual(sentinel.stat().st_size, 0)
+        self.assertTrue(dc._is_link(lock_path))
+        self.assert_no_snapshot_or_publication("snap-locklink")
+
+    def test_logical_lock_symlink_is_rejected_and_empty_target_unchanged(self) -> None:
+        sentinel = self.root / "external-logical-lock-target.bin"
+        sentinel.write_bytes(b"")
+        sentinel_before = sentinel.read_bytes()
+        lock_path = self.locks_dir() / "logical-logical-locklink.lock"
+        self.make_symlink(sentinel, lock_path)
+        self.assertTrue(dc._is_link(lock_path))
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")) as create, \
+                mock.patch.object(dc, "_run_online_backup", side_effect=AssertionError("backup invoked")) as backup, \
+                mock.patch.object(dc.sqlite3, "connect", side_effect=AssertionError("sqlite connect")) as connect:
+            with self.assertRaises(dc.ComponentError) as ctx:
+                self.publish(snapshot_id="snap-logical-locklink", logical_snapshot_id="logical-locklink")
+        self.assertIn("lock", str(ctx.exception).lower())
+        create.assert_not_called()
+        backup.assert_not_called()
+        connect.assert_not_called()
+        self.assertEqual(sentinel.read_bytes(), sentinel_before)
+        self.assertEqual(sentinel.stat().st_size, 0)
+        self.assertTrue(dc._is_link(lock_path))
+        self.assert_no_snapshot_or_publication("snap-logical-locklink")
+
+    def test_non_regular_and_unsafe_lock_entries_are_rejected(self) -> None:
+        lock_dir = self.locks_dir() / "snap-lockdir.lock"
+        lock_dir.mkdir(parents=True)
+        marker = lock_dir / "marker.txt"
+        marker.write_text("preserve", encoding="utf-8")
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")) as create:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-lockdir", logical_snapshot_id="logical-lockdir-ok")
+        create.assert_not_called()
+        self.assertEqual(marker.read_text(encoding="utf-8"), "preserve")
+        self.assertTrue(lock_dir.is_dir())
+        self.assert_no_snapshot_or_publication("snap-lockdir")
+
+        with self.assertRaises(dc.ComponentError):
+            with dc._ComponentLock(self.locks_dir() / "bad name.lock"):
+                pass
+        self.assertFalse((self.locks_dir() / "bad name.lock").exists())
+
+    def test_symlinked_lock_namespace_is_rejected_before_capture(self) -> None:
+        outside = self.root / "outside-locks"
+        outside.mkdir(parents=True)
+        sentinel = outside / "sentinel.txt"
+        sentinel.write_text("outside-untouched", encoding="utf-8")
+        (self.root / "components").mkdir(parents=True, exist_ok=True)
+        link = self.locks_dir()
+        self.make_symlink(outside, link, target_is_directory=True)
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")) as create:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-lock-namespace-link")
+        create.assert_not_called()
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "outside-untouched")
+        self.assertEqual(list(outside.iterdir()), [sentinel])
+        self.assertTrue(dc._is_link(link))
+        self.assert_no_snapshot_or_publication("snap-lock-namespace-link")
+
+    @unittest.skipUnless(os.name == "nt", "Windows reparse-point/junction lock handling")
+    def test_windows_reparse_point_lock_entry_is_rejected(self) -> None:
+        target = self.root / "junction-lock-target"
+        target.mkdir(parents=True)
+        sentinel = target / "sentinel.txt"
+        sentinel.write_text("target-untouched", encoding="utf-8")
+        lock_path = self.locks_dir() / "snap-junction.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(lock_path), str(target.resolve())],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertTrue(dc._is_link(lock_path))
+        with mock.patch.object(dc, "_create_snapshot", side_effect=AssertionError("snapshot created")) as create:
+            with self.assertRaises(dc.ComponentError):
+                self.publish(snapshot_id="snap-junction", logical_snapshot_id="logical-junction-ok")
+        create.assert_not_called()
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "target-untouched")
+        self.assertEqual(sorted(p.name for p in target.iterdir()), ["sentinel.txt"])
+        self.assertTrue(dc._is_link(lock_path))
+        self.assert_no_snapshot_or_publication("snap-junction")
+
+    def test_normal_locking_and_concurrent_publication_still_work(self) -> None:
+        results: list[dict] = []
+        errors: list[BaseException] = []
+        lock_guard = threading.Lock()
+
+        def worker(index: int) -> None:
+            try:
+                result = dc.publish_database_component(
+                    self.root,
+                    self.source,
+                    snapshot_id=f"snap-concurrent-{index}",
+                    logical_snapshot_id=f"logical-concurrent-{index}",
+                )
+                with lock_guard:
+                    results.append(result)
+            except BaseException as exc:  # pragma: no cover - asserted below
+                with lock_guard:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        for result in results:
+            self.assertTrue(result["content_valid"])
+            self.assertTrue(dc.verify_component(Path(result["component_path"]))["ok"])
+        for name in (
+            "snap-concurrent-0.lock",
+            "snap-concurrent-1.lock",
+            "logical-logical-concurrent-0.lock",
+            "logical-logical-concurrent-1.lock",
+        ):
+            path = self.locks_dir() / name
+            self.assertTrue(path.is_file())
+            self.assertFalse(dc._is_link(path))
+        scan = dc.startup_scan(self.root)
+        self.assertTrue(scan["identity_inventory_complete"])
+        self.assertEqual(len(scan["components"]), 2)
+
+
 class SourceEligibilityTests(BaseComponentTest):
     def assert_rejected_before_backup(self, source: Path, snapshot_id: str, expected_message: str) -> None:
         final = self.root / "components" / "database" / snapshot_id
