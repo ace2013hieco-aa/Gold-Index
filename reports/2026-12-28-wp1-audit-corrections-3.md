@@ -6,7 +6,7 @@
 **Audit-correction baseline:** `21ecd002f20aee5b55e30b9eabab775fad92c572` (`origin/main` and local `main`; clean tree at start).
 **Prior correction code commits:** `278409ee228b4184af67ee87f19faeb6fd2301a8` and `58a7465d8813c8194f556e12bac28194ecd21046`; prior reports `reports/2026-12-27-wp1-audit-corrections.md` and `reports/2026-12-27-wp1-audit-corrections-2.md` remain unchanged.
 **Correction code commit:** `bbe1652bb25467e460ac17cdeb9de7fa1a6421c9` (`fix(backup): inspect temporary receipts and harden component locks`).
-**Documentation commit:** recorded in the follow-up push-evidence update.
+**Documentation commit:** `92d3e7551b5b69045fd50e32c811489ed1f84f42` (`docs(operations): record WP-1 third audit corrections`).
 **Authorization:** Existing owner authorization dated 2026-12-27 for WP-1 standalone database snapshot components only; no scope expansion.
 
 **Policy preserved:** OD-6 and OD-10 remain unchanged. WP-1 is database-only and is **NOT** a complete OD-10 backup; it does not include `data/daily/` and cannot satisfy or weaken the OD-6 replacement gate. The unresolved daily/monthly retention-slot decision is unchanged. Windows namespace durability remains **UNPROVEN** (`NAMESPACE_DURABILITY_UNPROVEN`) and no durable-publication state is emitted. WP-2, LIVE backup/access, restore drills, retention rotation/cleanup/retirement/deletion, schema/config/ACL/encryption changes, Step 0B and Charting Workspace Phases 2–6 were not authorized and were not performed.
@@ -127,5 +127,6 @@ The following were **not** performed: WP-2 implementation; complete OD-10 backup
 
 - Audit-correction baseline: `21ecd002f20aee5b55e30b9eabab775fad92c572` (`origin/main`, local `main`)
 - Correction code commit: `bbe1652bb25467e460ac17cdeb9de7fa1a6421c9` (`fix(backup): inspect temporary receipts and harden component locks`)
-- Documentation, ROADMAP, README and REVIEWER_GUIDE commit: recorded in the follow-up push-evidence update below.
-- Push to `origin/main` (`https://github.com/ace2013hieco-aa/Gold-Index.git`) without force-pushing or rewriting history; final remote SHA and clean working-tree status are confirmed in the delivery message and this report is updated by a follow-up documentation commit with push evidence.
+- Documentation, ROADMAP, README and REVIEWER_GUIDE commit: `92d3e7551b5b69045fd50e32c811489ed1f84f42` (`docs(operations): record WP-1 third audit corrections`)
+- Push: `21ecd00..92d3e75  main -> main` to `origin` (`https://github.com/ace2013hieco-aa/Gold-Index.git`) without force-pushing or rewriting history; remote `main` verified at `92d3e7551b5b69045fd50e32c811489ed1f84f42`.
+- A follow-up documentation record commit (`docs(operations): record WP-1 third correction push evidence`) updates this report with the push evidence above and is pushed immediately; the final remote SHA and clean working-tree status are confirmed in the delivery message.
